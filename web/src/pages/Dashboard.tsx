@@ -7,7 +7,10 @@ import { ErrorBox, Loading } from "../components/Status";
 import { FOLDED_KEY, PINNED_KEY, useStoredKeys } from "../prefs";
 import { matchSearch, searchSuffix, useSearchQuery } from "../search";
 
-/** 노드 카드 격자. 고정한 카드가 먼저 오고, 두 묶음 안에서는 서버가 준 순서(처음 본 순서)를 지킨다. */
+/**
+ * 노드 카드 격자. 고정한 카드가 먼저 오고, 두 묶음 안에서는 서버가 준 순서(처음 본 순서)를 지킨다.
+ * 검색 결과가 없으면 같은 검색어로 스토리지 대시보드에서 찾는 링크를 단다 (메뉴얼·관리·내 정보의 검색도 여기로 온다).
+ */
 export default function Dashboard() {
   const { data, error, isLoading } = useOverview();
   const [params] = useSearchParams();
@@ -39,9 +42,16 @@ export default function Dashboard() {
 
       {cards.length === 0 ? (
         <div className="empty">
-          {data.nodes.length === 0
-            ? "아직 보고한 노드가 없습니다. 에이전트를 실행하세요."
-            : "검색에 맞는 GPU 가 없습니다."}
+          {data.nodes.length === 0 ? (
+            "노드가 없습니다."
+          ) : (
+            <>
+              검색 결과가 없습니다.{" "}
+              <Link to={{ pathname: "/storage", search: searchSuffix(params) }} className="view-link">
+                스토리지에서 찾기
+              </Link>
+            </>
+          )}
         </div>
       ) : (
         <div className="node-grid">

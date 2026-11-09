@@ -35,6 +35,16 @@ export function FoldIcon({ folded }: { folded: boolean }) {
   return <Icon>{folded ? <path d="M4 6.25l4 4 4-4" /> : <path d="M4 9.75l4-4 4 4" />}</Icon>;
 }
 
+/** 터미널 창: 테두리 안의 프롬프트 (›_). */
+export function TerminalIcon() {
+  return (
+    <Icon>
+      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" />
+      <path d="M4.5 6.25 6.5 8l-2 1.75M8.25 10h3.25" />
+    </Icon>
+  );
+}
+
 /** 정렬 방향 화살표. 오름차순은 위, 내림차순은 아래. */
 export function SortIcon({ desc }: { desc: boolean }) {
   return <Icon>{desc ? <path d="M8 3v10M4.5 9.5 8 13l3.5-3.5" /> : <path d="M8 13V3M4.5 6.5 8 3l3.5 3.5" />}</Icon>;

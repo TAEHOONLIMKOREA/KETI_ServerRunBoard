@@ -58,7 +58,7 @@ export function AdminNotices() {
   }
 
   function confirmDelete(n: NoticeEntry) {
-    if (window.confirm(`공지를 지웁니다: ${n.text}`)) {
+    if (window.confirm(`"${n.text}" 공지를 삭제합니다.`)) {
       if (editing === n.id) reset();
       remove.mutate(n.id);
     }

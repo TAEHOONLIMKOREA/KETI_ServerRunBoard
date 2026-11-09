@@ -83,8 +83,11 @@ export interface Node {
   gpus: Gpu[];
 }
 
-/** 관리용 노드 목록 한 줄 (/api/v1/admin/nodes, runboard-server nodes list). GPU 는 수만. */
+export type NodeKind = "gpu" | "storage";
+
+/** 관리용 노드 목록 한 줄 (/api/v1/admin/nodes, runboard-server nodes list). GPU 는 수만. GPU 노드 다음에 스토리지 노드. */
 export interface NodeBrief {
+  kind: NodeKind; // 식별자는 종류가 다르면 겹칠 수 있다. 관리 API 는 ?kind= 로 가린다
   key: string;
   display_name: string;
   hostname: string;
@@ -95,7 +98,32 @@ export interface NodeBrief {
   conn_status: ConnStatus;
   last_received_ts: number;
   age_s: number;
+  // 터미널 접속 정보 (DB 없이 돌면 늘 null)
+  ssh_host: string | null; // 관리자가 정한 SSH 주소. null 이면 보고된 IP
+  ssh_port: number | null; // 관리자가 정한 포트. null 이면 22
+  ssh_fingerprint: string | null; // 등록한 호스트 키 지문 (SHA256:…). null 이면 등록 전
 }
+
+// 노드 터미널 (/api/v1/terminal). server/runboard_server/terminal/target.py, api/terminal.py 와 맞춘다.
+
+/** 터미널 창이 먼저 읽는 접속 대상. 열 수 없으면 available false 와 그 까닭. */
+export interface TerminalTarget {
+  kind: NodeKind;
+  key: string;
+  display_name: string;
+  host: string | null; // 관리자 주소, 없으면 보고된 IP. 쓸 수 있는 주소가 없으면 null
+  port: number;
+  fingerprint: string | null; // 등록한 호스트 키 지문
+  available: boolean;
+  reason: string | null;
+}
+
+/** 터미널 WebSocket 의 서버 → 브라우저 글자 메시지. 바이너리 프레임은 터미널 출력이다. */
+export type TerminalMessage =
+  | { type: "status"; state: "connecting" }
+  | { type: "status"; state: "connected"; host: string; port: number; username: string; fingerprint: string }
+  | { type: "error"; message: string }
+  | { type: "exit"; status: number | null };
 
 export interface Summary {
   nodes: number;
@@ -242,6 +270,240 @@ export interface NodeHistory {
   from_ts: number; // 첫 점의 구간 시작
   to_ts: number; // 마지막 점의 구간 끝. 집계가 끝난 구간까지만
   gpus: GpuSeries[]; // index 순. 점은 빈 칸 없는 고정 격자
+}
+
+// 로그인 계정 (/api/v1/auth, /api/v1/admin/accounts). server/runboard_server/api/accounts.py 와 맞춘다.
+
+export type Role = "pending" | "user" | "admin";
+
+export interface Account {
+  id: number;
+  login_id: string; // 영문 소문자로 저장된다
+  name: string;
+  affiliation: string; // 소속
+  email: string | null;
+  role: Role;
+  created_ts: number;
+  approved_ts: number | null;
+  approved_by: string | null; // 승인한 관리자의 아이디
+  last_login_ts: number | null;
+}
+
+/** 지금 로그인한 계정 (/api/v1/auth/me). */
+export interface Me extends Account {
+  pending_count: number | null; // 가입 신청 대기 수. 관리자에게만 숫자
+}
+
+/** 로그인·가입 응답. token 은 Authorization: Session <token> 으로 보낸다. */
+export interface LoginOut {
+  account: Account;
+  token: string;
+}
+
+export interface SignupFields {
+  login_id: string;
+  password: string;
+  name: string;
+  affiliation: string;
+  email: string | null;
+}
+
+export interface ProfileFields {
+  name: string;
+  affiliation: string;
+  email: string | null;
+}
+
+/** 관리자의 계정 수정. 보낸 필드만 바뀐다. */
+export interface AccountPatch {
+  role?: Role;
+  name?: string;
+  affiliation?: string;
+  email?: string | null;
+}
+
+// 스토리지 (/api/v1/storage). server/runboard_server/storage/views.py 와 맞춘다.
+// 바이트는 정수, 속도는 바이트/초다. 사용률은 df 처럼 used/(used+free)·100 이다 (예약 블록은 빠진다).
+
+export type StorageHealth = "ok" | "warn" | "crit";
+
+/** 카드의 용량 한 줄: ZFS 가 아닌 볼륨 하나 또는 ZFS 풀 하나. */
+export interface StorageCapacity {
+  id: string; // 볼륨은 마운트 위치, ZFS 풀은 "zfs:<풀>". 이력의 용량 행 id 와 같다
+  label: string; // 마운트 위치 또는 풀 이름
+  kind: "volume" | "zfs_pool";
+  device: string; // 볼륨은 장치(/dev/md0), ZFS 풀은 풀 이름
+  fstype: string;
+  used_bytes: number;
+  free_bytes: number;
+  size_bytes: number; // used + free
+  used_pct: number;
+  inodes_pct: number | null; // 볼륨만
+  readonly: boolean;
+  health: StorageHealth;
+}
+
+/** 볼륨 표의 한 줄 (ZFS 데이터셋 포함). */
+export interface StorageVolume {
+  mount: string;
+  device: string; // ZFS 는 데이터셋 이름 (tank/data)
+  fstype: string;
+  total_bytes: number; // 예약 블록까지 든 전체
+  used_bytes: number;
+  free_bytes: number; // 일반 계정이 쓸 수 있는 남은 용량 (df 의 Avail)
+  inodes_total: number | null;
+  inodes_used: number | null;
+  readonly: boolean;
+  used_pct: number;
+  inodes_pct: number | null;
+  health: StorageHealth;
+}
+
+export interface StorageDisk {
+  name: string;
+  model: string | null;
+  serial: string | null;
+  size_bytes: number | null;
+  rotational: boolean | null; // true = HDD, false = SSD·NVMe
+  read_bps: number | null;
+  write_bps: number | null;
+  read_iops: number | null;
+  write_iops: number | null;
+  busy_pct: number | null;
+  temp_c: number | null;
+  smart_health: "passed" | "failed" | null;
+  power_on_hours: number | null;
+  reallocated_sectors: number | null; // ATA 5
+  pending_sectors: number | null; // ATA 197
+  media_errors: number | null; // NVMe
+  health: StorageHealth;
+}
+
+/** 소프트웨어 RAID(md) 하나나 ZFS 풀 하나. */
+export interface StorageArray {
+  name: string;
+  kind: "md" | "zfs";
+  level: string | null; // RAID 수준 (raid6, raidz2, mirror…)
+  state: string; // md: degraded·clean…, zfs: ONLINE·DEGRADED…
+  healthy: boolean;
+  size_bytes: number | null;
+  used_bytes: number | null;
+  devices: string[];
+  failed_devices: string[];
+  sync_action: string | null; // resync·recovery·check·repair·reshape·scrub·resilver
+  sync_pct: number | null;
+  health: StorageHealth;
+}
+
+export interface StorageNet {
+  name: string;
+  rx_bps: number | null;
+  tx_bps: number | null;
+  speed_mbps: number | null;
+  up: boolean | null;
+}
+
+/** 설정한 디렉터리의 사용량 (du). 오래 걸려 따로 재므로 잰 시각이 있다. */
+export interface StorageDir {
+  path: string;
+  used_bytes: number | null;
+  measured_ts: number | null;
+  error: string | null;
+}
+
+export interface StorageNode {
+  kind: "storage";
+  key: string;
+  display_name: string;
+  hostname: string;
+  node_id: string | null;
+  ip: string | null;
+  conn_status: ConnStatus;
+  last_received_ts: number;
+  last_measured_ts: number;
+  age_s: number;
+  report_interval_s: number | null;
+  clock_skew_s: number;
+  clock_skew_flag: boolean;
+  boot_id: string;
+  agent_version: string;
+  os: string | null;
+  kernel: string | null;
+  uptime_s: number | null;
+  cpu_percent: number | null;
+  load_1m: number | null;
+  mem_used_mb: number | null;
+  mem_total_mb: number | null;
+  size_bytes: number; // 용량 행 합계
+  used_bytes: number;
+  free_bytes: number;
+  used_pct: number | null;
+  read_bps: number | null; // 디스크 합
+  write_bps: number | null;
+  rx_bps: number | null; // NIC 합
+  tx_bps: number | null;
+  health: StorageHealth;
+  badges: string[];
+  errors: ReportError[];
+  capacity: StorageCapacity[]; // 볼륨(보고 순서) 다음에 ZFS 풀
+  volumes: StorageVolume[];
+  disks: StorageDisk[];
+  arrays: StorageArray[];
+  nets: StorageNet[];
+  dirs: StorageDir[];
+}
+
+/** 끊긴 노드도 마지막 값으로 센다. */
+export interface StorageSummary {
+  nodes: number;
+  nodes_offline: number;
+  nodes_warn: number;
+  nodes_crit: number;
+  size_bytes: number;
+  used_bytes: number;
+  free_bytes: number;
+}
+
+export interface StorageOverview {
+  generated_ts: number;
+  summary: StorageSummary;
+  nodes: StorageNode[]; // 처음 본 순서
+  notices: Notice[]; // GPU overview 의 notices 와 같은 목록
+}
+
+/** 이력 칸 하나. 칸의 마지막 값이고 데이터가 없는 칸은 값이 전부 null 이다. */
+export interface StorageCapacityPoint {
+  ts: number;
+  used_bytes: number | null;
+  free_bytes: number | null;
+  size_bytes: number | null;
+  used_pct: number | null;
+}
+
+export interface StorageCapacitySeries {
+  id: string; // StorageCapacity.id
+  label: string;
+  points: StorageCapacityPoint[];
+}
+
+/** 칸의 평균 속도 (바이트/초). */
+export interface StorageIoPoint {
+  ts: number;
+  read_bps: number | null;
+  write_bps: number | null;
+  rx_bps: number | null;
+  tx_bps: number | null;
+}
+
+export interface StorageHistory {
+  key: string;
+  display_name: string;
+  range: HistoryRange;
+  step_s: number; // 24h 는 300 (288점), 7d 는 3600 (168점)
+  from_ts: number;
+  to_ts: number;
+  capacity: StorageCapacitySeries[]; // 기간 안에 샘플이 있는 용량 행만, id 순. 점은 빈 칸 없는 고정 격자
+  io: StorageIoPoint[]; // 노드 전체. 고정 격자
 }
 
 // 관리 API (/api/v1/admin). server/runboard_server/registry.py 와 맞춘다.

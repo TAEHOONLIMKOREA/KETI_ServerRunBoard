@@ -13,6 +13,7 @@
   --orange: #ea580c;
   --gray: #9ca3af;
   --warn-bg: rgba(234, 88, 12, 0.12);
+  --crit-bg: rgba(220, 38, 38, 0.1);
   /* 소유자 범주색 8개 (라이트). 순서가 CVD 안전 장치라 바꾸지 않는다. 카드 배경 #ffffff 에 대해 검증함 */
   --series-1: #2a78d6;
   --series-2: #eb6834;
@@ -29,50 +30,60 @@
   --hist-util: var(--accent); /* 사용률 최대(선)와 평균(면)의 색 */
   --hist-area: color-mix(in srgb, var(--hist-util) 22%, transparent); /* 사용률 평균 면 */
   --hist-mem: var(--series-neutral); /* 메모리 사용 비율(선) */
+  /* 스토리지 상세의 속도 차트: 읽기·수신과 쓰기·송신 두 선. 범주색 1번과 분홍. 주황·빨강은 주의·위험 색이라 쓰지 않는다.
+     두 테마 모두 카드 배경에 대해 명도·채도·CVD 구별·대비를 검증함 */
+  --hist-in: var(--series-1);
+  --hist-out: #d55181;
   /* 공지 배너 (Notices.tsx). 칩·왼쪽 테두리는 수준 색에 카드색 글자, 줄 바탕은 수준 색을 카드색에 --notice-tint 만큼.
      칩 글자 대비 안내 5.2, 주의 5.0. 옅은 바탕에서 --muted 는 4.3 이라 기한 글자는 조금 진한 회색 (5.2) */
   --notice-info: var(--accent);
   --notice-warn: #b45309;
   --notice-tint: 8%;
   --notice-muted: #5f6673;
+  --ok-text: #15803d; /* "저장했습니다." 같은 성공 문구. 카드 배경에 대비 5.0 (--green 은 작은 글자에 3.3 이라 어둡게) */
+  color-scheme: light; /* 폼 컨트롤·스크롤바도 테마를 따른다 */
 }
 
-/* 테마는 OS 설정을 따른다 (다크). 카드 배경 #171a21 에 대해 검증한 다크 범주색 */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0f1115;
-    --card: #171a21;
-    --text: #e5e7eb;
-    --muted: #9aa3b2;
-    --border: #2a2f3a;
-    --accent: #60a5fa;
-    --track: #262b36;
-    --green: #22c55e;
-    --yellow: #eab308;
-    --red: #ef4444;
-    --blue: #60a5fa;
-    --orange: #fb923c;
-    --gray: #6b7280;
-    --warn-bg: rgba(251, 146, 60, 0.16);
-    --series-1: #3987e5;
-    --series-2: #d95926;
-    --series-3: #199e70;
-    --series-4: #c98500;
-    --series-5: #d55181;
-    --series-6: #008300;
-    --series-7: #9085e9;
-    --series-8: #e66767;
-    --tint: 20%;
-    /* 이력 차트: 선은 다크 accent·중립색을 그대로 쓰고, 면은 어두운 카드에서 보이게 더 진하게 */
-    --hist-util: var(--accent);
-    --hist-area: color-mix(in srgb, var(--hist-util) 30%, transparent);
-    --hist-mem: var(--series-neutral);
-    /* 공지: 칩 글자(어두운 카드색) 대비 안내 6.9, 주의 8.1. 어두운 바탕은 더 섞어야 보이고 기한 글자는 --muted 로 5.6 */
-    --notice-info: var(--accent);
-    --notice-warn: #f59e0b;
-    --notice-tint: 12%;
-    --notice-muted: var(--muted);
-  }
+/* 다크 테마. 기본은 OS 설정을 따르고 내 정보에서 라이트·다크로 고정할 수 있다. 어느 쪽이든 prefs.ts(처음에는 index.html 의
+   인라인 스크립트)가 <html data-theme> 에 light·dark 를 적고, CSS 는 그 값만 본다. 카드 배경 #171a21 에 대해 검증한 다크 범주색 */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1115;
+  --card: #171a21;
+  --text: #e5e7eb;
+  --muted: #9aa3b2;
+  --border: #2a2f3a;
+  --accent: #60a5fa;
+  --track: #262b36;
+  --green: #22c55e;
+  --yellow: #eab308;
+  --red: #ef4444;
+  --blue: #60a5fa;
+  --orange: #fb923c;
+  --gray: #6b7280;
+  --warn-bg: rgba(251, 146, 60, 0.16);
+  --crit-bg: rgba(239, 68, 68, 0.16);
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-5: #d55181;
+  --series-6: #008300;
+  --series-7: #9085e9;
+  --series-8: #e66767;
+  --tint: 20%;
+  /* 이력 차트: 선은 다크 accent·중립색을 그대로 쓰고, 면은 어두운 카드에서 보이게 더 진하게 */
+  --hist-util: var(--accent);
+  --hist-area: color-mix(in srgb, var(--hist-util) 30%, transparent);
+  --hist-mem: var(--series-neutral);
+  --hist-in: var(--series-1);
+  --hist-out: #d55181;
+  /* 공지: 칩 글자(어두운 카드색) 대비 안내 6.9, 주의 8.1. 어두운 바탕은 더 섞어야 보이고 기한 글자는 --muted 로 5.6 */
+  --notice-info: var(--accent);
+  --notice-warn: #f59e0b;
+  --notice-tint: 12%;
+  --notice-muted: var(--muted);
+  --ok-text: var(--green);
 }
 
 * {
@@ -113,12 +124,31 @@ a:hover {
   flex-wrap: wrap;
 }
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font-weight: 800;
   font-size: 18px;
   letter-spacing: 0.2px;
   white-space: nowrap;
 }
-/* 메뉴 버튼 세 개(대시보드·메뉴얼·관리). 이력 차트의 기간 선택(.seg)과 같은 묶음 버튼이고 지금 화면의 버튼이 accent 로 찬다 */
+/* KETI 로고 (src/assets/KETI.png, 투명 배경). 다크 테마에서도 보이게 늘 흰 바탕 칩에 넣는다. 로그인 카드도 같은 칩이다 */
+.brand .logo,
+.auth-brand .logo {
+  display: inline-flex;
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--border);
+}
+.brand .logo img,
+.auth-brand .logo img {
+  display: block;
+  height: 22px;
+  width: auto;
+}
+/* 메뉴 버튼(GPU 서버·스토리지·메뉴얼·관리). 이력 차트의 기간 선택(.seg)과 같은 묶음 버튼이고 지금 화면의 버튼이 accent 로 찬다 */
 .topnav {
   display: inline-flex;
   flex: none;
@@ -169,6 +199,65 @@ a:hover {
   background: var(--card);
   color: var(--text);
   font: inherit;
+}
+/* 관리 메뉴의 가입 대기 수. 공지 주의 칩과 같은 색이다 (글자 대비 라이트 5.0, 다크 8.1) */
+.menu-count {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--notice-warn);
+  color: var(--card);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+/* 헤더 끝의 내 이름 (내 정보로 간다). 헤더가 줄을 바꿔 혼자 다음 줄로 가도 오른쪽 끝에 선다 */
+.topbar .account {
+  margin-left: auto;
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 13px;
+}
+.topbar .account:hover,
+.topbar .account[aria-current="page"] {
+  color: var(--text);
+}
+.topbar .account[aria-current="page"] {
+  font-weight: 600;
+}
+/* 폰: 첫 줄은 로고와 내 이름, 둘째 줄은 메뉴(폭을 나눠 쓴다), 셋째 줄은 검색. 제목 글자와 노드 수는 뺀다 (360px 에서 가로 스크롤 없음) */
+@media (max-width: 480px) {
+  .topbar {
+    gap: 10px;
+  }
+  .brand-title {
+    display: none;
+  }
+  .topbar .account {
+    order: 1;
+  }
+  .topnav {
+    order: 2;
+    width: 100%;
+  }
+  .topnav a {
+    flex: 1;
+    padding: 4px 6px;
+    text-align: center;
+  }
+  .topbar .search {
+    order: 3;
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  .nodecount {
+    display: none;
+  }
 }
 
 /* ---------- 공지 배너: 헤더 바로 아래, 모든 화면. 공지마다 한 줄이고 긴 글은 줄을 바꾼다 ---------- */
@@ -227,6 +316,9 @@ a:hover {
   align-items: center;
   flex-wrap: wrap;
   margin-bottom: 12px;
+}
+.controls-end {
+  margin-left: auto;
 }
 
 /* ---------- summary (사용자 상세의 요약 타일) ---------- */
@@ -346,7 +438,8 @@ a:hover {
   color: var(--muted);
   font-size: 12px;
 }
-/* 카드 머리 오른쪽 끝의 접기·고정 버튼 (보는 사람별, prefs.ts). 버튼 여백만큼 머리 줄이 높아지지 않게 위아래를 당긴다 */
+/* 카드 머리 오른쪽 끝의 터미널·접기·고정 버튼 (접기·고정은 보는 사람별, prefs.ts). 버튼 여백만큼 머리 줄이 높아지지 않게 위아래를 당긴다.
+   터미널 버튼은 새 창 링크(<a>)라 밑줄을 끈다 */
 .card-tools {
   display: inline-flex;
   gap: 2px;
@@ -368,6 +461,7 @@ a:hover {
 .icon-btn:hover {
   border-color: var(--border);
   color: var(--text);
+  text-decoration: none;
 }
 .icon-btn:focus-visible {
   outline: 2px solid var(--accent);
@@ -387,12 +481,6 @@ a:hover {
 }
 .card.folded .node-summary {
   padding-bottom: 2px;
-}
-.inactive {
-  color: var(--orange);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 2px 0 4px;
 }
 .node-summary {
   display: flex;
@@ -556,6 +644,145 @@ a:hover {
   border-radius: 999px;
 }
 
+/* ---------- 스토리지 대시보드 (/storage, StorageCard.tsx) ----------
+   카드 격자와 머리는 GPU 카드와 같다. 용량 행 칸: 이름(마운트·풀), 장치·형식, 막대, 사용/크기, 사용률.
+   막대 색은 그 행의 건강이다 (양호 accent, 주의 주황, 위험 빨강). 주의·위험 행은 사용률 글자도 그 색으로 굵게 둔다
+   (GPU 경고 온도와 같은 방식). 좁은 화면에서는 이름 줄과 막대 줄 두 줄이다 */
+.storage-sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.storage-sum b {
+  color: var(--text);
+}
+.cap-rows {
+  padding: 0 0 6px;
+}
+.cap-row {
+  --row: var(--accent);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(60px, 150px) 112px 40px;
+  grid-template-areas: "label dev bar pair pct";
+  gap: 2px 10px;
+  align-items: center;
+  padding: 3px 0;
+  font-size: 13px;
+}
+.cap-row.warn,
+.cap-meter.warn {
+  --row: var(--orange);
+}
+.cap-row.crit,
+.cap-meter.crit {
+  --row: var(--red);
+}
+.cap-row .label,
+.cap-row .dev {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cap-row .label {
+  grid-area: label;
+  font-weight: 600;
+}
+.cap-row .dev {
+  grid-area: dev;
+  color: var(--muted);
+  font-size: 12px;
+}
+.cap-row .bar {
+  grid-area: bar;
+}
+.cap-row .pair {
+  grid-area: pair;
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cap-row .pct {
+  grid-area: pct;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.cap-row.warn .pct,
+.warn-text {
+  color: var(--orange);
+  font-weight: 600;
+}
+.cap-row.crit .pct,
+.crit-text {
+  color: var(--red);
+  font-weight: 600;
+}
+.cap-more {
+  padding: 2px 0 0;
+  font-size: 12px;
+}
+.cap-more a {
+  color: var(--accent);
+}
+@media (max-width: 700px) {
+  .cap-row {
+    grid-template-columns: minmax(0, 1fr) 112px 40px;
+    grid-template-areas:
+      "label dev dev"
+      "bar pair pct";
+  }
+  .cap-row .dev {
+    text-align: right;
+  }
+}
+/* RAID·풀 한 줄씩 묶어 흘린다: 이름, 수준, 상태, 건강, 고장 장치, 진행 중인 동기화 */
+.st-arrays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 0 0 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.st-array {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+}
+.st-array b {
+  color: var(--text);
+  font-weight: 600;
+}
+/* 카드 아래 줄: 디스크 요약과 노드 전체 속도 */
+.node-summary.st-foot {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+/* 상세 표의 사용률 칸: 막대 + 숫자 (전체 GPU 표의 .meter 와 같은 모양) */
+.cap-meter {
+  --row: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.cap-meter .bar {
+  flex: none;
+  width: 64px;
+}
+.cap-meter span {
+  min-width: 44px;
+}
+tr.muted-row td {
+  color: var(--muted);
+}
+
 /* ---------- badges ---------- */
 .badge {
   display: inline-block;
@@ -575,6 +802,12 @@ a:hover {
 .badge.type {
   color: var(--blue);
   border-color: var(--blue);
+}
+/* 스토리지의 심각한 상태 (용량 부족, 어레이 이상, 디스크 고장, 위험) */
+.badge.crit {
+  color: var(--red);
+  border-color: var(--red);
+  background: var(--crit-bg);
 }
 
 /* ---------- tables ---------- */
@@ -863,6 +1096,25 @@ h2 {
   font-size: 12px;
   margin: 4px 0;
 }
+.form-ok {
+  color: var(--ok-text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* 표 칸 안의 작은 선택 상자 (계정 탭의 역할) */
+.cell-select {
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.cell-select:disabled {
+  color: var(--muted);
+  background: var(--bg);
+}
 .btn {
   padding: 5px 12px;
   border: 1px solid var(--border);
@@ -894,6 +1146,15 @@ h2 {
   padding: 1px 8px;
   font-size: 12px;
 }
+/* 아이콘이 붙은 버튼 (상세 제목 줄의 터미널 링크) */
+.btn.with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+a.btn:hover {
+  text-decoration: none;
+}
 .row-actions {
   display: flex;
   justify-content: flex-end;
@@ -907,11 +1168,25 @@ h2 {
 .inline-form input {
   width: 160px;
 }
+/* 서버(노드) 탭의 터미널 칸: SSH 주소 입력("host[:port]")과 호스트 키 지문 앞부분 + 초기화.
+   입력은 늘 보이므로 작은 버튼 높이로 줄여 행이 높아지지 않게 한다 */
+.inline-form input.ssh-input {
+  width: 150px;
+  padding: 1px 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.hostkey {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .table-wrap {
   overflow-x: auto;
 }
-/* 좁은 화면에서 데이터 표(노드 상세 GPU·작업, 세션)는 칸 안에서 줄을 바꾸지 않고 표만 옆으로 스크롤한다.
-   줄을 바꾸게 두면 표를 화면 폭에 맞추느라 한글을 글자마다 끊어 행이 몇 배로 높아진다 */
+/* 좁은 화면에서 데이터 표(노드·스토리지 상세, 작업·세션, 공지를 뺀 관리 탭)는 칸 안에서 줄을 바꾸지 않고 표만 옆으로
+   스크롤한다. 줄을 바꾸게 두면 표를 화면 폭에 맞추느라 한글을 글자마다 끊어 행이 몇 배로 높아진다.
+   공지 표는 내용 칸(td.notice-cell)이 줄을 바꾼다 */
 @media (max-width: 700px) {
   .table-wrap.one-line th,
   .table-wrap.one-line td {
@@ -928,6 +1203,60 @@ td.notice-cell {
   min-width: 220px;
   word-break: keep-all;
   overflow-wrap: anywhere;
+}
+
+/* ---------- 로그인·회원가입·승인 대기 (헤더 없이 가운데 카드 하나, AuthCard.tsx) ----------
+   로고 칩 아래에 제목을 두어 360px 폰에서도 한 줄 제목(로고 칩 + 제목 약 350px)이 카드 밖으로 나가지 않는다 */
+.auth-page {
+  display: flex;
+  justify-content: center;
+  padding: 10vh 16px 40px;
+}
+.auth-card {
+  width: 100%;
+  max-width: 380px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px 20px 18px;
+}
+.auth-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  font-weight: 800;
+  font-size: 18px;
+  letter-spacing: 0.2px;
+  text-align: center;
+}
+.auth-card .tabs button {
+  flex: 1;
+}
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.auth-form .btn.primary {
+  margin-top: 4px;
+  padding: 7px 12px;
+}
+.auth-pending {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.auth-pending h1,
+.auth-pending p {
+  margin: 0;
+}
+.auth-pending p {
+  color: var(--muted);
+  margin-bottom: 6px;
 }
 
 /* ---------- 메뉴얼 (/manual): README.md 를 빌드 때 HTML 로 바꾼 글 (Manual.tsx) ----------
@@ -992,6 +1321,20 @@ td.notice-cell {
   padding: 0;
   background: none;
 }
+/* 코드 블록 오른쪽 위의 복사 버튼. 버튼 자리만큼 오른쪽을 비워 첫 줄이 가려지지 않게 한다 */
+.manual .code-block {
+  position: relative;
+  margin: 0 0 10px;
+}
+.manual .code-block pre {
+  margin: 0;
+  padding-right: 72px;
+}
+.manual .code-block .copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
 .manual blockquote {
   margin: 0 0 10px;
   padding: 2px 12px;
@@ -1035,6 +1378,11 @@ td.notice-cell {
   color: var(--card);
   font-weight: 600;
 }
+/* 내 정보 의 테마 선택. 폼 안이라 이력 차트의 기간 선택보다 조금 크다 */
+.theme-seg button {
+  padding: 5px 14px;
+  font-size: 13px;
+}
 .hist-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
@@ -1060,6 +1408,18 @@ td.notice-cell {
 }
 .hkey.memory {
   border-top: 2px solid var(--hist-mem);
+}
+/* 스토리지: 용량 사용률은 면 위에 선, 속도는 읽기·수신(in)과 쓰기·송신(out) 두 선 */
+.hkey.used {
+  height: 9px;
+  border-top: 2px solid var(--hist-util);
+  background: var(--hist-area);
+}
+.hkey.in {
+  border-top: 2px solid var(--hist-in);
+}
+.hkey.out {
+  border-top: 2px solid var(--hist-out);
 }
 .hchart {
   min-width: 0;
@@ -1089,6 +1449,12 @@ td.notice-cell {
   margin-left: auto;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+/* 선이 둘인 차트(스토리지 속도)는 제목 옆에 범례를 둔다 */
+.hchart-head .keys {
+  display: inline-flex;
+  gap: 10px;
+  color: var(--muted);
 }
 .hchart-body {
   display: grid;
@@ -1162,6 +1528,18 @@ td.notice-cell {
   stroke: var(--hist-mem);
   stroke-width: 1.5;
 }
+.hchart-plot path.used {
+  stroke: var(--hist-util);
+  stroke-width: 1.5;
+}
+.hchart-plot path.in {
+  stroke: var(--hist-in);
+  stroke-width: 1.5;
+}
+.hchart-plot path.out {
+  stroke: var(--hist-out);
+  stroke-width: 1.5;
+}
 .hchart-cross {
   position: absolute;
   top: 0;
@@ -1187,6 +1565,15 @@ td.notice-cell {
 }
 .hchart-dot.memory {
   background: var(--hist-mem);
+}
+.hchart-dot.used {
+  background: var(--hist-util);
+}
+.hchart-dot.in {
+  background: var(--hist-in);
+}
+.hchart-dot.out {
+  background: var(--hist-out);
 }
 .hchart-tip {
   position: absolute;
@@ -1215,4 +1602,79 @@ td.notice-cell {
   display: inline-block;
   min-width: 34px;
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 터미널 창 (/terminal/:kind/:key, Terminal.tsx): 헤더 없이 위쪽 막대와 터미널 ----------
+   막대는 앱 테마를 따르고 터미널은 늘 어둡다. 터미널 칸은 연결 전에도 늘 자리를 잡아(display:none 을 쓰지 않는다) fit() 이
+   크기를 잰다. fit() 은 xterm 을 넣은 칸(.term-host)의 높이를 재므로 그 칸에는 여백을 두지 않고 바깥(.term-area)에 둔다 */
+.term-page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+/* 높이는 접속 폼(입력 칸)이 있을 때와 같게 둔다. 연결해 폼이 사라져도 터미널 행 수가 바뀌지 않는다 */
+.term-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  font-size: 13px;
+}
+.term-name {
+  font-weight: 800;
+  font-size: 15px;
+}
+.term-state {
+  color: var(--muted);
+}
+.term-state.error {
+  color: var(--red);
+}
+.term-where {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.term-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.term-form label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.term-form input {
+  width: 140px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.term-end {
+  margin-left: auto;
+}
+.term-area {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 6px 2px 4px 10px;
+  background: #0f1115; /* 터미널 바탕과 같다 */
+}
+.term-host {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
 }

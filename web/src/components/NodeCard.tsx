@@ -3,8 +3,7 @@ import { connLabel, fmtAgo, fmtMemPair, fmtPct } from "../format";
 import type { Gpu, Node } from "../types";
 import { GpuRow } from "./GpuRow";
 import { FoldIcon, PinIcon } from "./Icons";
-
-export const INACTIVE_TEXT = "노드 비활성화 상태 (서버가 꺼졌거나 에이전트가 꺼져 있음)";
+import { TerminalLink } from "./TerminalLink";
 
 export function ConnDot({ status }: { status: Node["conn_status"] }) {
   return (
@@ -47,8 +46,8 @@ interface CardProps {
 }
 
 /**
- * 노드 패널: 이름 크게, 서버 정보 요약 한 줄, 그 아래 GPU 행. 끊긴 노드는 흐리게 두고 비활성화 안내를 단다.
- * 머리 오른쪽의 접기·고정 버튼은 보는 사람별 설정이다 (prefs.ts). 접힌 카드는 머리와 요약 한 줄만 그린다.
+ * 노드 패널: 이름 크게, 서버 정보 요약 한 줄, 그 아래 GPU 행. 끊긴 노드는 흐리게 둔다.
+ * 머리 오른쪽 끝은 터미널 버튼과 접기·고정 버튼이다. 접기·고정은 보는 사람별 설정이다 (prefs.ts). 접힌 카드는 머리와 요약 한 줄만 그린다.
  */
 export function NodeCard({ node, gpus, searching, pinned, folded, onPin, onFold }: CardProps) {
   const model = node.gpus[0]?.name ?? "GPU 없음";
@@ -67,6 +66,7 @@ export function NodeCard({ node, gpus, searching, pinned, folded, onPin, onFold 
         <span className="right">
           마지막 보고 {fmtAgo(node.age_s)}
           <span className="card-tools">
+            <TerminalLink kind="gpu" nodeKey={node.key} name={node.display_name} />
             <button
               type="button"
               className="icon-btn"

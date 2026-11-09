@@ -1,7 +1,7 @@
 {
   "name": "KETI Server RunBoard",
   "short_name": "RunBoard",
-  "description": "연구실 서버의 GPU 를 누가 쓰고 있는지 보여 주는 보드",
+  "description": "연구실 GPU 서버·스토리지 현황",
   "lang": "ko",
   "start_url": "/",
   "scope": "/",
