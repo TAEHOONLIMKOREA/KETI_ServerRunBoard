@@ -61,13 +61,8 @@ export default function Layout() {
             </Link>
           ))}
         </nav>
-        <input
-          className="search"
-          placeholder="노드, 사용자, 작업, 컨테이너 검색"
-          value={q}
-          onChange={(e) => onSearch(e.target.value)}
-        />
-        <span className="nodecount" title="정상·지연 노드 / 알려진 노드 전체">
+        <input className="search" placeholder="검색" value={q} onChange={(e) => onSearch(e.target.value)} />
+        <span className="nodecount">
           연결된 노드 <b>{connected ?? "—"}</b>
           {data && <span className="muted"> / {data.summary.nodes}</span>}
         </span>

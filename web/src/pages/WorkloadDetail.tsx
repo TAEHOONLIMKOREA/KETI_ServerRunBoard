@@ -61,10 +61,6 @@ export default function WorkloadDetail() {
       </section>
 
       <h2>세션</h2>
-      <p className="note">
-        세션은 프로세스 하나가 GPU 하나를 점유한 관측 구간입니다. 점유 시간은 연산 시간이 아니며, 미확인
-        구간은 GB·시간에 넣지 않습니다.
-      </p>
       <SessionTable sessions={w.sessions} />
     </>
   );

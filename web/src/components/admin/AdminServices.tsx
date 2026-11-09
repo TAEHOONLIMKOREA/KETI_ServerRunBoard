@@ -10,7 +10,6 @@ const EMPTY = {
   match_container_pattern: "",
   match_image_pattern: "",
   owner: "",
-  idle_exempt: true,
 };
 
 function toForm(s: ServiceEntry): typeof EMPTY {
@@ -20,7 +19,6 @@ function toForm(s: ServiceEntry): typeof EMPTY {
     match_container_pattern: s.match_container_pattern ?? "",
     match_image_pattern: s.match_image_pattern ?? "",
     owner: s.owner ?? "",
-    idle_exempt: s.idle_exempt,
   };
 }
 
@@ -43,7 +41,7 @@ export function AdminServices() {
       match_container_pattern: blank(form.match_container_pattern),
       match_image_pattern: blank(form.match_image_pattern),
       owner: blank(form.owner),
-      idle_exempt: form.idle_exempt,
+      idle_exempt: true, // 유휴 판정이 아직 없어 화면에서 뺐다. 늘 예외로 보낸다
     };
     if (editing !== null) await admin.updateService(editing, fields);
     else await admin.createService(fields);
@@ -75,7 +73,7 @@ export function AdminServices() {
   }
 
   function confirmDelete(s: ServiceEntry) {
-    if (window.confirm(`공용 서비스를 지웁니다: ${s.name}. 맞던 작업은 다음 보고부터 개인·컨테이너 작업으로 다시 판정합니다.`)) {
+    if (window.confirm(`"${s.name}" 공용 서비스를 삭제합니다.`)) {
       if (editing === s.id) reset();
       remove.mutate(s.id);
     }
@@ -90,7 +88,7 @@ export function AdminServices() {
       <form className="form" onSubmit={submit} ref={formRef}>
         <div className="form-title">{editing !== null ? `공용 서비스 수정: ${form.name}` : "공용 서비스 추가"}</div>
         <div className="form-grid">
-          <Field label="이름 *" hint="대시보드의 작업 이름">
+          <Field label="이름 *">
             <input
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -99,7 +97,7 @@ export function AdminServices() {
               placeholder="ollama"
             />
           </Field>
-          <Field label="실행 계정" hint="이 계정으로 도는 프로세스">
+          <Field label="실행 계정">
             <input
               value={form.match_exec_account}
               onChange={(e) => setForm({ ...form, match_exec_account: e.target.value })}
@@ -127,7 +125,7 @@ export function AdminServices() {
           </Field>
           <Field label="담당자">
             <select value={form.owner} onChange={(e) => setForm({ ...form, owner: e.target.value })}>
-              <option value="">없음 (소유자 미확인)</option>
+              <option value="">없음</option>
               {(users ?? []).map((u) => (
                 <option key={u.username} value={u.username}>
                   {ownerLabel(u.username)}
@@ -135,14 +133,6 @@ export function AdminServices() {
               ))}
             </select>
           </Field>
-          <label className="field check">
-            <input
-              type="checkbox"
-              checked={form.idle_exempt}
-              onChange={(e) => setForm({ ...form, idle_exempt: e.target.checked })}
-            />
-            <span>유휴 예외 (유휴 점유로 보지 않음)</span>
-          </label>
         </div>
         <div className="form-actions">
           <button type="submit" className="btn primary" disabled={save.isPending}>
@@ -161,7 +151,7 @@ export function AdminServices() {
       {services.length === 0 ? (
         <div className="empty">공용 서비스가 없습니다.</div>
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap one-line">
           <table>
             <thead>
               <tr>
@@ -170,7 +160,6 @@ export function AdminServices() {
                 <th>컨테이너명 패턴</th>
                 <th>이미지 패턴</th>
                 <th>담당자</th>
-                <th>유휴 예외</th>
                 <th />
               </tr>
             </thead>
@@ -188,7 +177,6 @@ export function AdminServices() {
                     <Rule value={s.match_image_pattern} />
                   </td>
                   <td>{ownerLabel(s.owner)}</td>
-                  <td>{s.idle_exempt ? "예" : "아니오"}</td>
                   <td>
                     <div className="row-actions">
                       <button type="button" className="btn small" onClick={() => startEdit(s)}>
@@ -210,10 +198,6 @@ export function AdminServices() {
           </table>
         </div>
       )}
-      <p className="note">
-        실행 계정·컨테이너명 패턴·이미지 패턴 중 하나라도 맞으면 공용 서비스로 봅니다. 여러 서비스가 맞으면 위에 있는 것이
-        이깁니다. 담당자가 없으면 소유자는 미확인입니다.
-      </p>
     </>
   );
 }

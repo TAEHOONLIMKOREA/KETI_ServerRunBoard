@@ -82,13 +82,13 @@ export function AdminNotices() {
               onChange={(e) => setForm({ ...form, text: e.target.value })}
               required
               maxLength={200}
-              placeholder="11/7(금) 18시까지 Server_3 점검으로 사용할 수 없습니다"
+              placeholder="11/7(금) 18시까지 Server_3 점검"
             />
           </Field>
           <Field label="수준">
             <select value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value as NoticeLevel })}>
               <option value="info">안내</option>
-              <option value="warning">주의 (안내보다 위)</option>
+              <option value="warning">주의</option>
             </select>
           </Field>
           <div className="field span-2">
@@ -111,7 +111,7 @@ export function AdminNotices() {
                 지우기
               </button>
             </div>
-            <small id={`${untilId}-hint`}>비우면 지울 때까지 보입니다</small>
+            <small id={`${untilId}-hint`}>비우면 계속 표시</small>
           </div>
         </div>
         <div className="form-actions">
@@ -180,11 +180,6 @@ export function AdminNotices() {
           </table>
         </div>
       )}
-      <p className="note">
-        공지는 모든 화면의 헤더 아래에 한 줄씩 보입니다. 주의가 안내보다 먼저, 같은 수준은 먼저 등록한 것부터 나옵니다.
-        표시 기한이 지나면 재시작 없이 배너에서 내려가고 이 목록에는 만료로 남습니다. 일찍 내리려면 기한을 지난 시각으로
-        저장합니다. 기한은 이 브라우저의 시간대로 적습니다.
-      </p>
     </>
   );
 }

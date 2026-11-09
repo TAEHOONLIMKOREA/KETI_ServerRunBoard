@@ -107,7 +107,7 @@ export default function NodeDetail() {
             <span>부팅 ID</span> <span className="mono">{n.boot_id.slice(0, 8)}</span>
           </div>
           <div>
-            <span>시계 오차</span> {n.clock_skew_s.toFixed(1)}s{n.clock_skew_flag && " (수신 시각 사용)"}
+            <span>시계 오차</span> {n.clock_skew_s.toFixed(1)}s
           </div>
           <div>
             <span>보고 주기</span> {n.report_interval_s === null ? "—" : `${n.report_interval_s}초`}

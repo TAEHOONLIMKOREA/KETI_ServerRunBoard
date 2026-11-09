@@ -22,10 +22,6 @@ export default function Admin() {
       <div className="controls">
         <h1 style={{ margin: 0 }}>관리</h1>
       </div>
-      <p className="note">
-        고친 내용은 PostgreSQL 에 저장되고, 돌고 있는 작업도 다음 보고(1초 안팎) 때 유형·소유자를 다시 판정합니다. 로그인이
-        없어 주소를 아는 누구나 고칠 수 있습니다.
-      </p>
       <div className="tabs" role="tablist">
         {TABS.map((t) => (
           <button

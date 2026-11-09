@@ -230,9 +230,7 @@ export function HistoryChart({ gpu, history }: { gpu: GpuSeries; history: NodeHi
 export function HistoryCharts({ history, stale }: { history: NodeHistory; stale: boolean }) {
   if (history.gpus.length === 0) return <div className="empty">GPU 가 없습니다.</div>;
   const empty = history.gpus.every((g) => g.points.every((p) => p.util_avg === null && p.mem_avg_mb === null));
-  if (empty) {
-    return <div className="empty">이 기간에 쌓인 이력이 없습니다. 서버가 5분마다 집계해 채웁니다.</div>;
-  }
+  if (empty) return <div className="empty">이력이 없습니다.</div>;
   return (
     <>
       <HistoryLegend />

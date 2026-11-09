@@ -68,12 +68,9 @@ export function AdminUsers() {
 
   function confirmDelete(u: AdminUser) {
     const s = services?.filter((x) => x.owner === u.username).length ?? 0;
-    const effects = [
-      s ? `담당 서비스 ${s}개는 담당자가 비워집니다.` : "",
-      "지난 작업 이력의 소유자 이름은 남습니다.",
-    ];
+    const effect = s > 0 ? ` 담당 서비스 ${s}개의 담당자가 비워집니다.` : "";
     const who = u.display_name ? `${u.display_name} (${u.username})` : u.username;
-    if (window.confirm(`${who} 사용자를 지웁니다. ${effects.filter(Boolean).join(" ")}`)) {
+    if (window.confirm(`${who} 사용자를 삭제합니다.${effect}`)) {
       if (editing === u.username) reset();
       remove.mutate(u.username);
     }
@@ -88,10 +85,7 @@ export function AdminUsers() {
       <form className="form" onSubmit={submit} ref={formRef}>
         <div className="form-title">{editing ? `사용자 수정: ${editing}` : "사용자 추가"}</div>
         <div className="form-grid">
-          <Field
-            label="사용자 이름 *"
-            hint={editing ? "작업 이력에 남아 있어 바꿀 수 없습니다" : "호스트 계정명과 같으면 자동으로 인식합니다"}
-          >
+          <Field label="사용자 이름 *" hint={editing ? undefined : "호스트 계정명"}>
             <input
               value={form.username}
               onChange={(e) => setForm({ ...form, username: e.target.value })}
@@ -109,7 +103,7 @@ export function AdminUsers() {
               placeholder="임태훈"
             />
           </Field>
-          <Field label="별칭" hint="쉼표로 구분. 다른 호스트 계정명 등">
+          <Field label="별칭" hint="쉼표로 구분">
             <input
               value={form.aliases}
               onChange={(e) => setForm({ ...form, aliases: e.target.value })}
@@ -149,7 +143,7 @@ export function AdminUsers() {
       {users.length === 0 ? (
         <div className="empty">등록된 사용자가 없습니다.</div>
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap one-line">
           <table>
             <thead>
               <tr>
@@ -217,10 +211,6 @@ export function AdminUsers() {
           </table>
         </div>
       )}
-      <p className="note">
-        앞의 {MAX_SLOTS}명이 대시보드에서 고유색을 받고, 그 뒤 사용자는 중립색입니다. 사용자 이름은 지난 작업 이력에 그대로
-        남아 있어 바꿀 수 없습니다. 바꾸려면 새 이름으로 추가하고 이전 사용자를 지웁니다.
-      </p>
     </>
   );
 }

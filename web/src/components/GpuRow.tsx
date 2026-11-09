@@ -14,7 +14,7 @@ function OwnerLink({ w }: { w: WorkloadOnGpu }) {
       .filter(Boolean)
       .join(" ");
     return (
-      <Link to={`/users/${UNKNOWN_USER}`} className="owner unknown" title={`미확인 · ${fact}`}>
+      <Link to={`/users/${UNKNOWN_USER}`} className="owner unknown" title={fact ? `미확인 · ${fact}` : undefined}>
         미확인
       </Link>
     );
@@ -55,7 +55,7 @@ export function GpuRow({ gpu }: { gpu: Gpu }) {
       <span className="num">{fmtPct(gpu.util_gpu)}</span>
       <MemBar used={gpu.mem_used_mb} total={gpu.mem_total_mb} />
       <span className="mem">{fmtMemPair(gpu.mem_used_mb, gpu.mem_total_mb)}</span>
-      <span className={gpu.health === "temp_warn" ? "temp warn" : "temp"} title="GPU 온도">
+      <span className={gpu.health === "temp_warn" ? "temp warn" : "temp"}>
         {gpu.temp_c === null ? "--" : gpu.temp_c}°C
       </span>
       <div className="wl">

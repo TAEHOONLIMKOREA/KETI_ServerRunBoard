@@ -1,4 +1,4 @@
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useUser } from "../api";
 import { ErrorBox, Loading } from "../components/Status";
 import { WorkloadTable } from "../components/Tables";
@@ -20,9 +20,7 @@ export default function UserDetail() {
       </div>
       {u.username === null && (
         <p className="note">
-          소유자를 판정하지 못한 작업입니다. 컨테이너에 <span className="mono">runboard.owner</span> 라벨을
-          붙이거나, 컨테이너명을 <span className="mono">&lt;user&gt;_&lt;용도&gt;</span> 로 짓거나, 관리 화면의
-          사용자 별칭에 호스트 계정명을 넣으세요.
+          소유자 지정 방법은 <Link to="/manual">메뉴얼</Link>에 있습니다.
         </p>
       )}
       <div className="summary">

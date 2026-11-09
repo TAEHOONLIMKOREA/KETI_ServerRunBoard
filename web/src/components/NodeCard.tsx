@@ -94,7 +94,6 @@ export function NodeCard({ node, gpus, searching, pinned, folded, onPin, onFold 
         <FoldedSummary node={node} matched={searching ? gpus.length : null} />
       ) : (
         <>
-          {offline && <div className="inactive">{INACTIVE_TEXT}</div>}
           <div className="node-summary">
             <span>
               {model} ×{node.gpu_count}

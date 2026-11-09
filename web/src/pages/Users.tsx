@@ -17,9 +17,6 @@ export default function Users() {
       <div className="controls">
         <h1 style={{ margin: 0 }}>사용자</h1>
       </div>
-      <p className="note">
-        현재 점유 기준입니다. 점유 시간과 GB·시간 통계는 작업 상세의 세션 표에서 볼 수 있습니다.
-      </p>
       <table>
         <thead>
           <tr>

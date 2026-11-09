@@ -208,11 +208,7 @@ export default function Gpus() {
 
       {rows.length === 0 ? (
         <div className="empty">
-          {data.nodes.length === 0
-            ? "아직 보고한 노드가 없습니다. 에이전트를 실행하세요."
-            : q
-              ? "검색에 맞는 GPU 가 없습니다."
-              : "GPU 가 없습니다."}
+          {data.nodes.length === 0 ? "노드가 없습니다." : q ? "검색 결과가 없습니다." : "GPU 가 없습니다."}
         </div>
       ) : (
         <div className="table-wrap">

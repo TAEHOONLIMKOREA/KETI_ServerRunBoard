@@ -807,13 +807,6 @@ h2 {
 .field small {
   font-size: 11px;
 }
-.field.check {
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-  padding-top: 18px;
-  color: var(--text);
-}
 .field input,
 .field select,
 .inline-form input {
@@ -830,9 +823,6 @@ h2 {
 .field input.mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
-}
-.field.check input {
-  width: auto;
 }
 .field.wide {
   grid-column: 1 / -1;
