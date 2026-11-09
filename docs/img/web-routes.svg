@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="752" viewBox="0 0 1100 752" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Segoe UI', sans-serif">
+  <!-- 웹 화면과 주소, 이동 경로, 누가 무엇을 보나. README_DEV.md 7장. -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { fill: #111827; font-size: 13px; }
+      .h { font-size: 15px; font-weight: 700; }
+      .b { font-size: 13px; font-weight: 700; }
+      .s { font-size: 11.5px; fill: #475569; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+      .page { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.2; }
+      .gate { fill: #fffbeb; stroke: #f59e0b; stroke-width: 1.2; }
+      .arrow { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+      .arrow2 { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); marker-start: url(#arr); }
+    </style>
+  </defs>
+  <rect width="1100" height="752" fill="#ffffff"/>
+
+  <!-- ===== 로그인과 문지기 ===== -->
+  <rect x="24" y="20" width="260" height="84" rx="10" class="page"/>
+  <text x="36" y="42" class="b">로그인</text>
+  <text x="90" y="42" class="m">/login</text>
+  <text x="36" y="62" class="s">헤더 없음 · 로그인 · 회원가입 탭</text>
+  <text x="36" y="78" class="s">성공하면 ?next= 의 주소로 돌아간다</text>
+  <text x="36" y="94" class="s">로그인 없이 열리는 화면은 이것뿐</text>
+  <path d="M286,62 L338,62" class="arrow2"/>
+
+  <rect x="340" y="20" width="516" height="84" rx="10" class="gate"/>
+  <text x="352" y="42" class="b">문지기 (Gate)</text>
+  <text x="844" y="42" class="s" text-anchor="end">헤더가 있는 화면 전체와 터미널 창을 감싼다</text>
+  <text x="352" y="62" class="s">로그인 안 함 → /login?next=&lt;지금 주소&gt;. 계정을 읽지 못하면(서버 멈춤) 오류와 '다시 시도'</text>
+  <text x="352" y="78" class="s">대기자 → 어느 주소든 승인 대기 화면만. 15초마다 다시 읽어 승인되면 그 화면이 열린다</text>
+  <text x="352" y="94" class="s">이용자·관리자 → 아래 화면. 관리는 관리자만</text>
+  <path d="M856,62 L898,62" class="arrow"/>
+  <text x="877" y="54" class="s" text-anchor="middle">대기자</text>
+
+  <rect x="900" y="20" width="176" height="84" rx="10" class="page"/>
+  <text x="912" y="42" class="b">승인 대기 중</text>
+  <text x="912" y="62" class="s">이름 · 소속 · 로그아웃</text>
+  <text x="912" y="78" class="s">대기자는 이 화면만 본다</text>
+
+  <path d="M598,104 L598,126" class="arrow"/>
+  <text x="606" y="120" class="s">이용자·관리자</text>
+
+  <!-- ===== 헤더 ===== -->
+  <rect x="24" y="128" width="1052" height="72" rx="10" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="40" y="150" class="b">헤더 (터미널 창 말고 아래 화면 전부)</text>
+  <text x="1060" y="150" class="s" text-anchor="end">그 아래 공지 배너 (안내·주의, 기한까지)</text>
+  <text x="40" y="170" class="s">로고·제목 → /</text>
+  <text x="150" y="170" class="s">메뉴: GPU 서버 · 스토리지 · 메뉴얼 · 관리(관리자만, 가입 신청 수)</text>
+  <text x="530" y="170" class="s">검색창 → ?q=</text>
+  <text x="640" y="170" class="s">연결된 노드 N / M</text>
+  <text x="770" y="170" class="s">내 이름 → /account</text>
+  <text x="40" y="188" class="s">켜지는 메뉴: 스토리지·메뉴얼·관리·내 정보 말고는 GPU 서버 · 검색은 스토리지 화면이면 /storage, 나머지는 / 로 간다 (전체 GPU 표는 그 자리에서 거름) · N / M 은 그 메뉴의 노드</text>
+
+  <!-- ===== GPU 서버 ===== -->
+  <rect x="24" y="232" width="260" height="120" rx="10" class="page"/>
+  <text x="36" y="254" class="b">GPU 서버 대시보드</text>
+  <text x="160" y="254" class="m">/</text>
+  <text x="36" y="274" class="s">범례 · 노드 카드 · GPU 행 (소유자·작업·경과)</text>
+  <text x="36" y="290" class="s">?q= 검색어. 카드 고정·접기는 localStorage</text>
+  <text x="36" y="306" class="s">1초 폴링 (overview)</text>
+  <text x="36" y="322" class="s">카드 머리의 터미널 버튼 → 터미널 창</text>
+  <text x="36" y="338" class="s">'표로 보기' ↔ '카드로 보기'</text>
+
+  <rect x="340" y="232" width="240" height="120" rx="10" class="page"/>
+  <text x="352" y="254" class="b">전체 GPU 표</text>
+  <text x="460" y="254" class="m">/gpus</text>
+  <text x="352" y="274" class="s">모든 노드의 GPU 한 표 · 열 머리로 정렬</text>
+  <text x="352" y="290" class="s">?sort=-temp 처럼 주소에 둔다 · ?q=</text>
+  <text x="352" y="306" class="s">1초 폴링</text>
+  <text x="352" y="322" class="s">노드 이름 → 노드 상세</text>
+  <path d="M284,272 L338,272" class="arrow2"/>
+
+  <rect x="636" y="232" width="220" height="120" rx="10" class="page"/>
+  <text x="648" y="254" class="b">사용자 목록</text>
+  <text x="748" y="254" class="m">/users</text>
+  <text x="648" y="274" class="s">사람별 작업·GPU·메모리 점유</text>
+  <text x="648" y="290" class="s">화면 안 링크 없음 (주소로 연다)</text>
+  <text x="648" y="306" class="s">맨 뒤 '미확인' 줄 → /users/_unknown</text>
+
+  <rect x="24" y="392" width="260" height="120" rx="10" class="page"/>
+  <text x="36" y="414" class="b">노드 상세</text>
+  <text x="120" y="414" class="m">/nodes/&lt;식별자&gt;</text>
+  <text x="36" y="434" class="s">정보 칸 · 수집 오류 · GPU 표 · 작업 표</text>
+  <text x="36" y="450" class="s">GPU 별 이력 차트 ?range=24h|7d (60초 폴링)</text>
+  <text x="36" y="466" class="s">제목 줄에 '터미널' 버튼</text>
+  <text x="36" y="482" class="s">'전체 GPU 표' 링크 → /gpus</text>
+  <path d="M154,352 L154,390" class="arrow"/>
+  <text x="162" y="376" class="s">노드 이름</text>
+
+  <rect x="340" y="392" width="240" height="120" rx="10" class="page"/>
+  <text x="352" y="414" class="b">작업 상세</text>
+  <text x="430" y="414" class="m">/workloads/&lt;ID&gt;</text>
+  <text x="352" y="434" class="s">유형·상태·소유자(근거)·노드·GPU·컨테이너</text>
+  <text x="352" y="450" class="s">열린 세션 표 (GB·시간, 미확인 시간)</text>
+  <text x="352" y="466" class="s">끝난 작업은 404</text>
+  <path d="M460,352 L460,390" class="arrow"/>
+  <text x="468" y="376" class="s">작업 이름 (GPU 행·작업 표)</text>
+
+  <rect x="636" y="392" width="220" height="120" rx="10" class="page"/>
+  <text x="648" y="414" class="b">사용자 상세</text>
+  <text x="648" y="432" class="m">/users/&lt;이름&gt;  /users/_unknown</text>
+  <text x="648" y="452" class="s">요약 칸 · 그 사람의 열린 작업 표</text>
+  <text x="648" y="468" class="s">_unknown 에는 메뉴얼로 가는 링크</text>
+  <path d="M746,352 L746,390" class="arrow"/>
+  <path d="M580,452 L634,452" class="arrow"/>
+  <text x="607" y="442" class="s" text-anchor="middle">소유자</text>
+
+  <!-- ===== 스토리지 ===== -->
+  <rect x="24" y="552" width="260" height="132" rx="10" class="page"/>
+  <text x="36" y="574" class="b">스토리지 대시보드</text>
+  <text x="150" y="574" class="m">/storage</text>
+  <text x="36" y="594" class="s">요약 줄 · 스토리지 노드 카드</text>
+  <text x="36" y="610" class="s">(용량 행 · RAID·풀 · 디스크·속도)</text>
+  <text x="36" y="626" class="s">?q= 검색어. 카드 고정·접기는 localStorage</text>
+  <text x="36" y="642" class="s">5초 폴링 · 카드 머리에 터미널 버튼</text>
+  <text x="36" y="658" class="s">검색 결과가 없으면 다른 대시보드로 링크</text>
+
+  <rect x="340" y="552" width="240" height="132" rx="10" class="page"/>
+  <text x="352" y="574" class="b">스토리지 상세</text>
+  <text x="448" y="574" class="m">/storage/&lt;식별자&gt;</text>
+  <text x="352" y="594" class="s">정보 칸 · 용량 · 볼륨 · RAID·풀</text>
+  <text x="352" y="610" class="s">디스크 · 네트워크 · 디렉터리 · 수집 오류</text>
+  <text x="352" y="626" class="s">이력 차트 ?range=24h|7d (60초 폴링)</text>
+  <text x="352" y="642" class="s">5초 폴링 · 제목 줄에 '터미널' 버튼</text>
+  <path d="M284,612 L338,612" class="arrow"/>
+  <text x="311" y="602" class="s" text-anchor="middle">이름</text>
+
+  <!-- ===== 터미널 창 ===== -->
+  <rect x="636" y="552" width="220" height="132" rx="10" class="page"/>
+  <text x="648" y="574" class="b">터미널 창</text>
+  <text x="844" y="574" class="s" text-anchor="end">헤더 없음</text>
+  <text x="648" y="592" class="m">/terminal/&lt;종류&gt;/&lt;식별자&gt;</text>
+  <text x="648" y="612" class="s">종류 gpu·storage. 노드마다 창 하나</text>
+  <text x="648" y="628" class="s">노드 계정과 비밀번호로 SSH 연결</text>
+  <text x="648" y="644" class="s">관리자: 키가 없으면 '호스트 키 등록'</text>
+  <text x="648" y="660" class="s">여는 곳: 카드 머리의 터미널 버튼,</text>
+  <text x="648" y="676" class="s">노드 상세·스토리지 상세의 제목 줄</text>
+  <path d="M580,612 L634,612" class="arrow"/>
+  <text x="607" y="602" class="s" text-anchor="middle">터미널</text>
+
+  <!-- ===== 메뉴얼, 관리, 내 정보 ===== -->
+  <rect x="900" y="232" width="176" height="120" rx="10" class="page"/>
+  <text x="912" y="254" class="b">메뉴얼</text>
+  <text x="980" y="254" class="m">/manual</text>
+  <text x="912" y="274" class="s">README.md 를 그대로</text>
+  <text x="912" y="290" class="s">(빌드 때 넣음, marked)</text>
+  <text x="912" y="306" class="s">manual:hide 구간은 뺌</text>
+  <text x="912" y="322" class="s">관리자에게는 &lt;등록 토큰&gt;</text>
+  <text x="912" y="338" class="s">자리에 실제 토큰을 넣는다</text>
+
+  <rect x="900" y="392" width="176" height="120" rx="10" class="page"/>
+  <text x="912" y="414" class="b">관리</text>
+  <text x="948" y="414" class="m">/admin?tab=</text>
+  <text x="912" y="434" class="s">accounts(기본) · users</text>
+  <text x="912" y="450" class="s">services · nodes · notices</text>
+  <text x="912" y="466" class="s">관리자만. 이용자는 메뉴가</text>
+  <text x="912" y="482" class="s">없고 주소로 열면</text>
+  <text x="912" y="498" class="s">'권한이 없습니다.'</text>
+
+  <rect x="900" y="552" width="176" height="132" rx="10" class="page"/>
+  <text x="912" y="574" class="b">내 정보</text>
+  <text x="970" y="574" class="m">/account</text>
+  <text x="912" y="594" class="s">이름 · 소속 · 이메일</text>
+  <text x="912" y="610" class="s">비밀번호 변경</text>
+  <text x="912" y="626" class="s">테마 (시스템·라이트·다크)</text>
+  <text x="912" y="642" class="s">로그아웃 → /login</text>
+  <text x="912" y="662" class="s">헤더 끝의 내 이름에서</text>
+
+  <text x="24" y="714" class="s">그 밖의 주소는 '페이지가 없습니다.' · 화면 상태(검색어·정렬·기간·탭)는 주소의 쿼리에 두어 그대로 공유할 수 있다 · 브라우저 탭이 가려지면 폴링을 멈춘다</text>
+  <text x="24" y="732" class="s">로그인 토큰(runboard.session)과 테마(runboard.theme)는 브라우저 localStorage 에 둔다 · 창 700 px 이하에서는 카드 한 장, GPU 행의 작업 줄이 아래로 내려간다</text>
+</svg>

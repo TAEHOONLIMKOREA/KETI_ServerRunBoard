@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="968" viewBox="0 0 1200 968" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Segoe UI', sans-serif">
+  <!-- 배포 구성. README_DEV.md 9장. 주황 = 터미널 SSH (서버 → 노드). -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrT" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/>
+    </marker>
+    <style>
+      text { fill: #111827; font-size: 13px; }
+      .h { font-size: 16px; font-weight: 700; }
+      .b { font-size: 13px; font-weight: 700; }
+      .s { font-size: 11.5px; fill: #475569; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+      .t { fill: #c2410c; }
+      .box { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.2; }
+      .arrow { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+      .arrow2 { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); marker-start: url(#arr); }
+      .tarrow { stroke: #c2410c; stroke-width: 1.6; fill: none; marker-end: url(#arrT); }
+    </style>
+  </defs>
+  <rect width="1200" height="968" fill="#ffffff"/>
+
+  <!-- 브라우저 · 공유기 · 메모 -->
+  <rect x="20" y="20" width="300" height="84" rx="12" fill="#f9fafb" stroke="#9ca3af"/>
+  <text x="170" y="46" class="b" text-anchor="middle">사용자 브라우저</text>
+  <text x="170" y="66" class="s" text-anchor="middle">http://keties.iptime.org:55400 (밖에서)</text>
+  <text x="170" y="84" class="s" text-anchor="middle">http://&lt;서버 IP&gt;:55400 (사내)</text>
+  <path d="M320,62 L398,62" class="arrow"/>
+
+  <rect x="400" y="20" width="380" height="84" rx="12" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="590" y="46" class="b" text-anchor="middle">공유기 (ipTIME, NAT)</text>
+  <text x="590" y="66" class="s" text-anchor="middle">DDNS keties.iptime.org · HTTP 만, HTTPS 없음</text>
+  <text x="590" y="84" class="s" text-anchor="middle">포트포워딩 외부 55400 → 서버 55400 (TCP)</text>
+
+  <rect x="860" y="20" width="320" height="84" rx="12" fill="#f9fafb" stroke="#9ca3af"/>
+  <text x="1020" y="46" class="b" text-anchor="middle">로그인 · 평문 HTTP</text>
+  <text x="1020" y="66" class="s" text-anchor="middle">화면·API 는 로그인해야 쓴다 (관리는 관리자)</text>
+  <text x="1020" y="84" class="s" text-anchor="middle">비밀번호·토큰·터미널 입력이 평문으로 오간다</text>
+
+  <path d="M470,150 L470,106" class="arrow2"/>
+  <text x="480" y="132" class="s">:55400</text>
+  <path d="M880,150 L762,106" class="arrow"/>
+  <text x="852" y="132" class="s">에이전트 보고 (GPU·스토리지)</text>
+
+  <!-- ===== 서버 호스트 ===== -->
+  <rect x="20" y="150" width="540" height="732" rx="14" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.5"/>
+  <text x="36" y="176" class="h">서버 호스트</text>
+  <text x="36" y="196" class="s">deploy/ 에서 docker compose up -d --build · 서버 프로세스는 하나만</text>
+
+  <rect x="36" y="212" width="294" height="216" rx="10" class="box"/>
+  <text x="50" y="234" class="b">컨테이너 server</text>
+  <text x="50" y="252" class="s">이미지 runboard-server:local (server/Dockerfile)</text>
+  <text x="50" y="268" class="s">node:20 에서 web 을 빌드하고</text>
+  <text x="50" y="284" class="s">python:3.12 에 common·server 를 설치한다</text>
+  <text x="50" y="304" class="m" style="font-size:10.5px">runboard-server --host 0.0.0.0 --port 8000</text>
+  <text x="50" y="324" class="s">호스트 55400 → 컨테이너 8000 (모든 인터페이스)</text>
+  <text x="50" y="340" class="s">restart: unless-stopped · 설정은 시작 때 한 번 읽음</text>
+  <text x="50" y="362" class="s">읽기 전용 마운트:</text>
+  <text x="50" y="380" class="m" style="font-size:11px">./runboard.yaml → /config/runboard.yaml</text>
+  <text x="50" y="396" class="m" style="font-size:11px">../settings.ini → /config/settings.ini</text>
+  <text x="50" y="414" class="s">(git·이미지에서 빠짐. 파일 없이 up 하면 못 뜸)</text>
+
+  <rect x="364" y="212" width="180" height="140" rx="10" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.2"/>
+  <text x="454" y="234" class="b" text-anchor="middle">컨테이너 postgres</text>
+  <text x="454" y="252" class="s" text-anchor="middle">PostgreSQL 15 이상</text>
+  <text x="454" y="268" class="s" text-anchor="middle">별도 compose 프로젝트</text>
+  <text x="454" y="284" class="s" text-anchor="middle">postgres · 먼저 띄운다</text>
+  <text x="454" y="306" class="s" text-anchor="middle">settings.ini 의 host 는</text>
+  <text x="454" y="322" class="s" text-anchor="middle">이 컨테이너 이름,</text>
+  <text x="454" y="338" class="s" text-anchor="middle">port 는 컨테이너 안쪽 포트</text>
+  <path d="M332,262 L362,262" class="arrow2"/>
+
+  <!-- 터미널 SSH: 서버 컨테이너 → 노드 sshd -->
+  <path d="M330,392 L634,392" class="tarrow"/>
+  <path d="M592,392 L592,802 L634,802" class="tarrow"/>
+  <text x="352" y="380" class="s t">터미널: 서버가 노드로 SSH :22</text>
+  <text x="352" y="410" class="s t">노드에는 서버 호스트 주소로 보인다</text>
+
+  <text x="36" y="452" class="s">네트워크 postgres_default (external) 로 두 컨테이너가 이어진다</text>
+
+  <rect x="36" y="468" width="508" height="142" rx="10" class="box"/>
+  <text x="50" y="490" class="b">운영 명령 (deploy/ 에서)</text>
+  <text x="50" y="510" class="m" style="font-size:11px">docker compose up -d --build</text>
+  <text x="300" y="510" class="s">처음·업그레이드 (git pull 뒤)</text>
+  <text x="50" y="526" class="m" style="font-size:11px">docker compose restart server</text>
+  <text x="300" y="526" class="s">설정 파일만 고쳤을 때</text>
+  <text x="50" y="542" class="m" style="font-size:11px">docker compose logs -f server</text>
+  <text x="300" y="542" class="s">로그 (시각은 UTC)</text>
+  <text x="50" y="564" class="s">관리 명령은 docker compose exec server runboard-server … 로 부른다</text>
+  <text x="50" y="582" class="m" style="font-size:11px">accounts list|create|set-role|reset-password|delete</text>
+  <text x="404" y="582" class="s">DB 를 바로 고친다</text>
+  <text x="50" y="598" class="m" style="font-size:11px">nodes list|rename|remove --user &lt;아이디&gt;</text>
+  <text x="404" y="598" class="s">관리 API (관리자 로그인)</text>
+
+  <rect x="36" y="624" width="508" height="88" rx="10" class="box"/>
+  <text x="50" y="646" class="b">첫 관리자 (처음 한 번)</text>
+  <text x="50" y="666" class="m" style="font-size:11px">accounts create &lt;아이디&gt; --name &lt;이름&gt; --affiliation &lt;소속&gt; \</text>
+  <text x="78" y="682" class="m" style="font-size:11px">--role admin</text>
+  <text x="200" y="682" class="s">비밀번호는 묻는다 (--password-stdin 도 된다)</text>
+  <text x="50" y="702" class="s">또는 웹에서 가입한 뒤 accounts set-role &lt;아이디&gt; admin</text>
+
+  <rect x="36" y="726" width="508" height="140" rx="10" class="box"/>
+  <text x="50" y="748" class="b">터미널 (관리자·노드 관리자)</text>
+  <text x="50" y="768" class="s">브라우저는 기본 내부망 주소만 연다 (terminal.allowed_clients)</text>
+  <text x="50" y="784" class="s">노드 주소: 관리자가 정한 주소, 없으면 allowed_networks 안의 보고된 IP</text>
+  <text x="50" y="800" class="s">관리 &gt; 서버(노드) 탭에서 노드의 호스트 키를 등록해야 열린다</text>
+  <text x="50" y="816" class="s">등록한 지문은 노드에서 확인한다 (찍힌 줄 중 하나와 같아야 한다. 보통 RSA):</text>
+  <text x="50" y="834" class="m" style="font-size:11px">cat /etc/ssh/ssh_host_*_key.pub | ssh-keygen -lf -</text>
+  <text x="50" y="852" class="s">fail2ban 을 쓰는 노드는 ignoreip 에 서버 호스트 주소를 넣는다</text>
+
+  <!-- ===== GPU 노드 ===== -->
+  <rect x="620" y="150" width="560" height="456" rx="14" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
+  <text x="636" y="176" class="h">GPU 노드 (Ubuntu 22.04 이상, 노드마다)</text>
+  <text x="636" y="196" class="s">레포를 sparse checkout 으로 받고 start-agent.sh 를 root 로 실행</text>
+
+  <rect x="636" y="210" width="528" height="140" rx="10" class="box"/>
+  <text x="650" y="232" class="b">설치 (처음 한 번, 그 뒤엔 git pull 과 같은 명령으로 갱신)</text>
+  <text x="650" y="254" class="m">git clone --filter=blob:none --sparse &lt;레포 주소&gt;</text>
+  <text x="650" y="270" class="m">git sparse-checkout init --cone</text>
+  <text x="650" y="286" class="m">git sparse-checkout set agent_gpu common deploy</text>
+  <text x="650" y="302" class="m">sudo bash deploy/start-agent.sh --token &lt;등록 토큰&gt;</text>
+  <text x="650" y="322" class="s">--dry-run 은 할 일만 보여 준다 · 서버 주소 기본값 http://keties.iptime.org:55400</text>
+  <text x="650" y="338" class="s">옛 노드(agent): git pull 뒤 sparse-checkout set 을 다시 한다. 스크립트가 알려 준다</text>
+
+  <rect x="636" y="378" width="528" height="28" rx="8" class="box"/>
+  <text x="650" y="397"><tspan class="b">sshd :22</tspan><tspan class="s"> — 서버의 터미널 SSH 를 받는다 (노드 계정의 비밀번호로 로그인)</tspan></text>
+
+  <rect x="636" y="418" width="256" height="172" rx="10" class="box"/>
+  <text x="650" y="440" class="b">에이전트</text>
+  <text x="650" y="460" class="m">runboard-agent.service</text>
+  <text x="650" y="476" class="s">계정 runboard (docker 그룹)</text>
+  <text x="650" y="492" class="s">venv /opt/runboard/venv</text>
+  <text x="650" y="512" class="m">/etc/runboard/agent.toml</text>
+  <text x="650" y="528" class="s">root:runboard 0640 · 토큰, node_id(UUID)</text>
+  <text x="650" y="544" class="s">처음 설치 때만 만들고 그 뒤엔 그대로</text>
+  <text x="650" y="564" class="m">journalctl -u runboard-agent -f</text>
+  <text x="650" y="582" class="s">agent.toml 을 지우면 새 노드로 등록된다</text>
+
+  <rect x="908" y="418" width="256" height="172" rx="10" class="box"/>
+  <text x="922" y="440" class="b">Docker 소켓 중계 (Docker 가 있을 때)</text>
+  <text x="922" y="460" class="m">runboard-docker-proxy.socket</text>
+  <text x="922" y="476" class="s">/run/docker.sock 을 대신 연다</text>
+  <text x="922" y="496" class="m">runboard-docker-proxy.service</text>
+  <text x="922" y="512" class="s">root · 라벨을 붙여 dockerd 로 넘김</text>
+  <text x="922" y="532" class="m" style="font-size:10.5px">docker.socket.d/runboard-proxy.conf</text>
+  <text x="922" y="548" class="s">dockerd 를 /run/runboard-docker/ 로 옮김</text>
+  <text x="922" y="566" class="s">처음 한 번만 Docker 재시작 (live-restore)</text>
+  <text x="922" y="582" class="s">--remove-docker-proxy 로 걷어낸다</text>
+
+  <!-- ===== 스토리지 노드 ===== -->
+  <rect x="620" y="622" width="560" height="328" rx="14" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="636" y="648" class="h">스토리지 노드 (Ubuntu 22.04 이상, 노드마다)</text>
+  <text x="636" y="668" class="s">같은 레포를 받고 sparse checkout 만 다르다 · start-storage-agent.sh 를 root 로 실행</text>
+
+  <rect x="636" y="682" width="528" height="94" rx="10" class="box"/>
+  <text x="650" y="704" class="b">설치 (갱신은 git pull 뒤 같은 스크립트, 토큰 없이)</text>
+  <text x="650" y="724" class="m">git sparse-checkout set agent_storage common deploy</text>
+  <text x="650" y="740" class="m">sudo bash deploy/start-storage-agent.sh --token &lt;등록 토큰&gt;</text>
+  <text x="650" y="762" class="s">GPU 에이전트도 도는 서버는 set agent_gpu agent_storage common deploy</text>
+
+  <rect x="636" y="788" width="528" height="28" rx="8" class="box"/>
+  <text x="650" y="807"><tspan class="b">sshd :22</tspan><tspan class="s"> — 서버의 터미널 SSH 를 받는다 (노드 계정의 비밀번호로 로그인)</tspan></text>
+
+  <rect x="636" y="828" width="528" height="106" rx="10" class="box"/>
+  <text x="650" y="850" class="b">에이전트</text>
+  <text x="650" y="870" class="m">runboard-storage-agent.service</text>
+  <text x="650" y="886" class="s">root 로 돈다 (smartctl·du)</text>
+  <text x="650" y="902" class="s">venv /opt/runboard-storage/venv</text>
+  <text x="912" y="870" class="m" style="font-size:11px">/etc/runboard/storage-agent.toml</text>
+  <text x="912" y="886" class="s">root 0600 · 토큰, node_id(UUID)</text>
+  <text x="912" y="902" class="s">처음 설치 때만 만들고 그 뒤엔 그대로</text>
+  <text x="650" y="924" class="m">journalctl -u runboard-storage-agent -f</text>
+</svg>

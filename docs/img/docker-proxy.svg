@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="456" viewBox="0 0 1100 456" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Segoe UI', sans-serif">
+  <!-- Docker 소켓 중계. README_DEV.md 2장 'Docker 소켓 중계'. -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { fill: #111827; font-size: 13px; }
+      .h { font-size: 15px; font-weight: 700; }
+      .b { font-size: 13px; font-weight: 700; }
+      .s { font-size: 11.5px; fill: #475569; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+      .box { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.2; }
+      .arrow { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+      .pill { fill: #fef2f2; stroke: #fca5a5; stroke-width: 1.2; }
+    </style>
+  </defs>
+  <rect width="1100" height="456" fill="#ffffff"/>
+  <text x="24" y="32" class="h">docker 명령은 그대로 쓰고, 컨테이너를 만든 계정만 라벨로 남긴다</text>
+
+  <rect x="24" y="60" width="130" height="60" rx="10" class="box"/>
+  <text x="89" y="84" class="b" text-anchor="middle">사용자 A</text>
+  <text x="89" y="104" class="s" text-anchor="middle">docker run / compose</text>
+  <path d="M154,90 L182,90" class="arrow"/>
+
+  <rect x="184" y="60" width="220" height="60" rx="10" class="box"/>
+  <text x="294" y="80" class="m" text-anchor="middle">/run/docker.sock</text>
+  <text x="294" y="96" class="s" text-anchor="middle">root:docker 0660 · 소켓 유닛이 열어 둠</text>
+  <text x="294" y="111" class="s" text-anchor="middle">runboard-docker-proxy.socket</text>
+  <path d="M404,90 L432,90" class="arrow"/>
+
+  <rect x="434" y="60" width="210" height="60" rx="10" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.5"/>
+  <text x="539" y="84" class="b" text-anchor="middle">중계 (root)</text>
+  <text x="539" y="104" class="m" text-anchor="middle">runboard-agent docker-proxy</text>
+  <path d="M644,90 L672,90" class="arrow"/>
+
+  <rect x="674" y="60" width="240" height="60" rx="10" class="box"/>
+  <text x="794" y="80" class="m" text-anchor="middle">/run/runboard-docker/docker.sock</text>
+  <text x="794" y="96" class="s" text-anchor="middle">진짜 소켓 · root:root 0600, 폴더 0700</text>
+  <text x="794" y="111" class="s" text-anchor="middle">docker.socket drop-in 이 여기로 옮김</text>
+  <path d="M914,90 L942,90" class="arrow"/>
+
+  <rect x="944" y="60" width="132" height="60" rx="10" class="box"/>
+  <text x="1010" y="84" class="b" text-anchor="middle">dockerd</text>
+  <text x="1010" y="104" class="s" text-anchor="middle">컨테이너 생성</text>
+
+  <!-- 중계가 하는 일 -->
+  <path d="M539,120 L539,146" class="arrow"/>
+  <rect x="24" y="148" width="1052" height="152" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="40" y="172" class="b">중계가 하는 일</text>
+  <text x="40" y="196">① 연결마다 건너편 프로세스의 계정을 정한다 — SO_PEERCRED → 로그인 계정(/proc/&lt;pid&gt;/loginuid, sudo 를 거쳐도 그대로), 없으면 그 프로세스의 uid</text>
+  <text x="40" y="218">② 컨테이너 생성 요청(POST /containers/create)의 본문에서 라벨만 고친다</text>
+  <text x="60" y="240" class="m">runboard.launcher=A</text>
+  <text x="200" y="240">(언제나)</text>
+  <text x="270" y="240" class="m">runboard.owner=A</text>
+  <text x="392" y="240">(사용자가 적은 값은 덮어쓴다. A 가 root(uid 0)면 이 라벨은 지운다)</text>
+  <text x="40" y="264">③ 그 밖의 요청과 attach·exec·logs -f·BuildKit 같은 스트림은 바이트 그대로 넘긴다. 응답은 해석하지 않는다</text>
+  <text x="40" y="286" class="s">서버는 runboard.owner 를 소유자 규칙 1번(라벨)으로 쓴다. launcher 만 있는(root 가 만든) 컨테이너는 컨테이너명 규칙을 건너뛴다 (3장)</text>
+
+  <!-- 거부 -->
+  <text x="24" y="330" class="b">중계가 거부하는 요청 (docker 에는 Error response from daemon 으로 보인다)</text>
+  <rect x="24" y="342" width="250" height="46" rx="8" class="pill"/>
+  <text x="36" y="361" class="b">403</text>
+  <text x="68" y="361">진짜 소켓 폴더를 bind 마운트</text>
+  <text x="36" y="379" class="s">-v, --mount. 심볼릭 링크도 풀어서 본다</text>
+  <rect x="290" y="342" width="200" height="46" rx="8" class="pill"/>
+  <text x="302" y="361" class="b">413</text>
+  <text x="334" y="361">생성 본문이 8 MiB 초과</text>
+  <rect x="506" y="342" width="230" height="46" rx="8" class="pill"/>
+  <text x="518" y="361" class="b">400</text>
+  <text x="550" y="361">요청 머리가 64 KiB 초과</text>
+  <text x="518" y="379" class="s">또는 읽을 수 없는 요청</text>
+  <rect x="752" y="342" width="324" height="46" rx="8" class="pill"/>
+  <text x="764" y="361" class="b">502</text>
+  <text x="796" y="361">dockerd 에 붙지 못함</text>
+  <text x="764" y="379" class="s">진짜 소켓에서 dockerd 가 듣지 않는다</text>
+
+  <text x="24" y="418" class="s">라벨은 만들 때 붙으므로 중계 설치 전에 만든 컨테이너, 진짜 소켓을 직접 쓰는 root, containerd·Podman 이 만든 컨테이너에는 없다.</text>
+  <text x="24" y="436" class="s">중계를 다시 시작하면 열려 있던 attach·exec -it·logs -f 연결은 2초 뒤 끊긴다 (컨테이너는 계속 돈다). 새 docker 명령은 소켓 유닛이 받아 두었다가 다음 중계가 처리한다.</text>
+</svg>

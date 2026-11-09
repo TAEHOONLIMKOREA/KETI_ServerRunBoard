@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="648" viewBox="0 0 1100 648" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Segoe UI', sans-serif">
+  <!-- 가입·승인과 로그인 세션. README_DEV.md 3장 '로그인과 권한', 6장 '인증'·'계정 관리', 7장 '로그인과 가입'. -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { fill: #111827; font-size: 13px; }
+      .h { font-size: 15px; font-weight: 700; }
+      .b { font-size: 13px; font-weight: 700; }
+      .s { font-size: 11.5px; fill: #475569; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+      .box { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.2; }
+      .q { fill: #fefce8; stroke: #eab308; stroke-width: 1.2; }
+      .arrow { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+    </style>
+  </defs>
+  <rect width="1100" height="648" fill="#ffffff"/>
+  <text x="24" y="30" class="h">가입하면 대기자로 로그인되고, 관리자가 이용자·관리자로 올리거나 거절한다</text>
+
+  <!-- ===== 계정과 역할 ===== -->
+  <rect x="16" y="46" width="1068" height="338" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="30" y="70" class="h">계정 — 역할 셋: 대기자 pending · 이용자 user · 관리자 admin</text>
+
+  <rect x="30" y="90" width="230" height="126" rx="8" class="box"/>
+  <text x="42" y="112" class="b">회원가입</text>
+  <text x="108" y="112" class="s">/login 의 회원가입 탭</text>
+  <text x="42" y="132" class="s">아이디 · 이름 · 소속 · 이메일(선택)</text>
+  <text x="42" y="148" class="s">비밀번호 8자 이상 (아이디와 달라야 한다)</text>
+  <text x="42" y="170" class="m">POST /api/v1/auth/signup</text>
+  <text x="42" y="190" class="s">주소마다 1시간 50번까지 (넘으면 429)</text>
+  <text x="42" y="206" class="s">대기자가 100명이면 받지 않는다 (409)</text>
+  <path d="M260,150 L298,150" class="arrow"/>
+
+  <rect x="300" y="126" width="170" height="48" rx="24" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="385" y="146" class="b" text-anchor="middle">대기자 pending</text>
+  <text x="385" y="163" class="s" text-anchor="middle">가입하면 바로 로그인된다</text>
+  <text x="300" y="198" class="s">승인 대기 화면만 본다</text>
+  <text x="300" y="214" class="s">(이름·소속·로그아웃)</text>
+  <text x="300" y="230" class="s">조회·관리 API 는 403</text>
+  <text x="300" y="246" class="s">15초마다 계정을 다시 읽어</text>
+  <text x="300" y="262" class="s">승인되면 그 화면이 열린다</text>
+  <path d="M470,150 L518,150" class="arrow"/>
+
+  <rect x="520" y="96" width="220" height="110" rx="8" class="q"/>
+  <text x="630" y="118" class="b" text-anchor="middle">관리자가 고른다</text>
+  <text x="630" y="138" class="s" text-anchor="middle">관리 > 계정 탭. 대기자 줄이 맨 위</text>
+  <text x="630" y="154" class="s" text-anchor="middle">헤더의 '관리 N' 은 대기자 수</text>
+  <text x="630" y="174" class="s" text-anchor="middle">'이용자로 승인' · '관리자로 승인' · '거절'</text>
+  <text x="630" y="192" class="s" text-anchor="middle">승인한 시각과 관리자를 남긴다</text>
+  <path d="M740,130 L788,100" class="arrow"/>
+  <path d="M740,151 L788,164" class="arrow"/>
+  <path d="M740,172 L788,228" class="arrow"/>
+
+  <rect x="790" y="74" width="280" height="48" rx="24" fill="#dcfce7" stroke="#22c55e" stroke-width="1.5"/>
+  <text x="930" y="94" class="b" text-anchor="middle">이용자 user</text>
+  <text x="930" y="111" class="s" text-anchor="middle">GPU 서버 · 스토리지 · 메뉴얼 · 터미널 · 내 정보</text>
+
+  <rect x="790" y="140" width="280" height="48" rx="24" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="930" y="160" class="b" text-anchor="middle">관리자 admin</text>
+  <text x="930" y="177" class="s" text-anchor="middle">이용자 화면 + 관리 · 등록 토큰 · 호스트 키 등록</text>
+
+  <rect x="790" y="206" width="280" height="48" rx="24" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="930" y="226" class="b" text-anchor="middle">거절 = 계정 삭제</text>
+  <text x="930" y="243" class="s" text-anchor="middle">세션도 지운다. 같은 아이디로 다시 가입</text>
+
+  <text x="790" y="282" class="s">역할은 계정 탭의 역할 칸에서 언제든 바꾼다</text>
+  <text x="790" y="298" class="s">(대기자로 되돌리면 승인 기록을 지운다)</text>
+  <text x="790" y="314" class="s">마지막 관리자는 내리거나 지울 수 없다 (409)</text>
+  <text x="790" y="330" class="s">화면은 자기 줄의 역할·삭제·재설정을 막는다</text>
+
+  <rect x="30" y="286" width="730" height="86" rx="8" class="box"/>
+  <text x="42" y="306" class="b">첫 관리자</text>
+  <text x="112" y="306" class="s">승인할 관리자가 없으니 서버 컨테이너에서 명령줄로 만든다 (DB 를 바로 고친다)</text>
+  <text x="42" y="326" class="m">runboard-server accounts create &lt;아이디&gt; --name &lt;이름&gt; --affiliation &lt;소속&gt; --role admin</text>
+  <text x="42" y="344" class="m">runboard-server accounts set-role &lt;아이디&gt; admin</text>
+  <text x="392" y="344" class="s">웹에서 가입한 계정을 올린다</text>
+  <text x="42" y="362" class="s">docker compose exec server 로 실행한다. 비밀번호는 물어서 받거나 --password-stdin 으로 받는다</text>
+
+  <!-- ===== 로그인 세션 ===== -->
+  <rect x="16" y="400" width="1068" height="232" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="30" y="424" class="h">로그인 세션 — 토큰 하나를 모든 요청의 헤더에 붙인다</text>
+
+  <rect x="30" y="440" width="220" height="64" rx="8" class="box"/>
+  <text x="42" y="460" class="b">브라우저</text>
+  <text x="42" y="478" class="s">localStorage runboard.session</text>
+  <text x="42" y="494" class="s">탭들이 같은 토큰을 쓴다</text>
+  <path d="M250,472 L468,472" class="arrow"/>
+  <text x="359" y="462" class="s" text-anchor="middle">모든 /api/v1 요청</text>
+  <text x="359" y="490" class="m" text-anchor="middle">Authorization: Session &lt;토큰&gt;</text>
+
+  <rect x="470" y="440" width="290" height="64" rx="8" class="box"/>
+  <text x="482" y="460" class="b">서버</text>
+  <text x="482" y="478" class="s">토큰의 sha256 → auth_sessions → accounts</text>
+  <text x="482" y="494" class="s">계정 캐시 5초. 역할 변경·삭제 때 바로 비운다</text>
+
+  <rect x="790" y="440" width="280" height="64" rx="8" class="box"/>
+  <text x="802" y="460" class="b">만료 (둘 중 이른 때)</text>
+  <text x="802" y="478" class="s">마지막 사용 + 14일 (auth.session_days)</text>
+  <text x="802" y="494" class="s">로그인 + 30일 (auth.session_max_days)</text>
+
+  <text x="40" y="530" class="s">· 쿠키는 쓰지 않는다. 터미널 WebSocket 은 헤더를 붙일 수 없어 첫 메시지에 토큰을 담는다. DB 에는 토큰의 sha256 만 두고, 계정당 10개를 넘으면 오래된 것부터 지운다</text>
+  <text x="40" y="550" class="s">· 로그아웃은 그 세션을, 비밀번호 변경은 다른 세션 전부를, 비밀번호 재설정(관리자·명령줄)과 계정 삭제는 모든 세션을 지운다. 401 을 받은 화면은 토큰을 지우고 로그인 화면으로 간다</text>
+  <text x="40" y="570" class="s">· 역할 변경은 바로 적용된다. 세션은 그대로 두고 다음 요청부터 새 역할로 본다 (명령줄로 바꾸면 5초 안). 열린 터미널은 바로 다시 확인해 대기자가 됐으면 닫는다</text>
+  <text x="40" y="590" class="s">· 로그인 실패가 몰리면 429 다 (아이디·주소마다 5번 틀리면 5분). 비밀번호 변경에서 현재 비밀번호를 틀린 것도 로그인 실패로 센다</text>
+  <text x="40" y="610" class="s">· 에이전트 보고는 로그인과 상관없다. 등록 토큰·노드 토큰으로만 본다 (3장 '보고 수신')</text>
+</svg>

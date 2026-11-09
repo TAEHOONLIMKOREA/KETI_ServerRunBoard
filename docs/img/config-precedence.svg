@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="812" viewBox="0 0 1100 812" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Segoe UI', sans-serif">
+  <!-- 설정 파일과 우선순위. README_DEV.md 4장. -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { fill: #111827; font-size: 13px; }
+      .h { font-size: 15px; font-weight: 700; }
+      .b { font-size: 13px; font-weight: 700; }
+      .s { font-size: 11.5px; fill: #475569; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+      .layer { stroke: #94a3b8; stroke-width: 1.2; }
+      .arrow { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+    </style>
+  </defs>
+  <rect width="1100" height="812" fill="#ffffff"/>
+  <text x="24" y="30" class="h">위에 있는 것이 이긴다 · 파일은 시작할 때 한 번 읽는다 (바꾸면 다시 시작)</text>
+
+  <!-- ===== 서버 ===== -->
+  <rect x="24" y="50" width="1052" height="326" rx="12" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="40" y="74" class="b">서버 runboard-server</text>
+  <path d="M60,330 L60,96" class="arrow"/>
+  <text x="60" y="350" class="s" text-anchor="middle">이긴다</text>
+
+  <rect x="80" y="86" width="540" height="44" rx="8" fill="#ffffff" class="layer"/>
+  <text x="92" y="104" class="b">명령줄</text>
+  <text x="92" y="122" class="m">--config  --host  --port  --log-level</text>
+
+  <rect x="80" y="140" width="540" height="58" rx="8" fill="#ffffff" class="layer"/>
+  <text x="92" y="158" class="b">환경변수</text>
+  <text x="92" y="176" class="m">RUNBOARD_CONFIG  RUNBOARD_SETTINGS  RUNBOARD_DB_URL  RUNBOARD_WEB_DIST</text>
+  <text x="92" y="192" class="m">RUNBOARD_SHARED_TOKEN  RUNBOARD_PERSIST_INTERVAL  RUNBOARD_RETENTION_*</text>
+
+  <rect x="80" y="208" width="540" height="94" rx="8" fill="#ffffff" class="layer"/>
+  <text x="92" y="226" class="b">runboard.yaml</text>
+  <text x="214" y="226" class="s">(--config, 없으면 RUNBOARD_CONFIG, 둘 다 없으면 기본값만)</text>
+  <text x="92" y="244" class="m">server  auth  thresholds  owner  storage  terminal</text>
+  <text x="92" y="262" class="s">auth: 등록 토큰·노드 토큰과 로그인 유지 기간 (session_days·session_max_days)</text>
+  <text x="92" y="278" class="s">deploy/runboard.yaml — git·이미지에서 빠짐 (mode 600)</text>
+  <text x="92" y="294" class="s">users·services 섹션이 있으면 시작하지 않는다 (DB 로 옮김)</text>
+
+  <rect x="80" y="312" width="540" height="36" rx="8" fill="#ffffff" class="layer"/>
+  <text x="92" y="335" class="b">기본값</text>
+  <text x="160" y="335" class="s">config.py 의 pydantic 모델</text>
+
+  <!-- DB 접속 URL -->
+  <text x="660" y="74" class="b">DB 접속 URL 은 따로 정한다</text>
+  <path d="M676,264 L676,96" class="arrow"/>
+  <text x="676" y="284" class="s" text-anchor="middle">이긴다</text>
+
+  <rect x="696" y="86" width="364" height="44" rx="8" fill="#ffffff" class="layer"/>
+  <text x="708" y="104" class="b">환경변수</text>
+  <text x="708" y="122" class="m">RUNBOARD_DB_URL</text>
+
+  <rect x="696" y="140" width="364" height="74" rx="8" fill="#ffffff" class="layer"/>
+  <text x="708" y="158" class="b">settings.ini</text>
+  <text x="814" y="158" class="m">[postgres_db]</text>
+  <text x="708" y="176" class="m">host  port  dbname  user  password</text>
+  <text x="708" y="192" class="s">RUNBOARD_SETTINGS, 없으면 실행 디렉터리의 settings.ini</text>
+  <text x="708" y="207" class="s">git·이미지에서 빠짐</text>
+
+  <rect x="696" y="224" width="364" height="44" rx="8" fill="#ffffff" class="layer"/>
+  <text x="708" y="242" class="b">runboard.yaml</text>
+  <text x="830" y="242" class="m">server.db_url</text>
+  <text x="708" y="260" class="s">보통 비워 둔다</text>
+
+  <text x="696" y="304" class="s">셋 다 없으면 시작하지 않는다. PostgreSQL 만 받는다</text>
+  <text x="696" y="322" class="s">settings.ini 가 있으면 RUNBOARD_DB_URL 이 있어도 먼저 읽는다</text>
+  <text x="696" y="338" class="s">(파일이 깨졌으면 시작하지 않는다)</text>
+
+  <!-- ===== GPU 에이전트 ===== -->
+  <rect x="24" y="392" width="520" height="352" rx="12" fill="#ecfdf5" stroke="#a7f3d0"/>
+  <text x="40" y="416" class="b">GPU 에이전트 runboard-agent run</text>
+  <path d="M60,708 L60,438" class="arrow"/>
+  <text x="60" y="728" class="s" text-anchor="middle">이긴다</text>
+
+  <rect x="80" y="428" width="448" height="58" rx="8" fill="#ffffff" class="layer"/>
+  <text x="92" y="446" class="b">명령줄</text>
+  <text x="92" y="464" class="m">--server  --token  --node  --node-id</text>
+  <text x="92" y="480" class="m">--active-interval  --idle-interval  --idle-grace  --fake …</text>
+
+  <rect x="80" y="496" width="448" height="74" rx="8" fill="#ffffff" class="layer"/>
+  <text x="92" y="514" class="b">환경변수</text>
+  <text x="92" y="532" class="m">RUNBOARD_SERVER  RUNBOARD_TOKEN  RUNBOARD_NODE_NAME</text>
+  <text x="92" y="548" class="m">RUNBOARD_NODE_ID  RUNBOARD_ACTIVE_INTERVAL  RUNBOARD_IDLE_*</text>
+  <text x="92" y="564" class="m">RUNBOARD_TIMEOUT  RUNBOARD_COLLECTOR</text>
+
+  <rect x="80" y="580" width="448" height="94" rx="8" fill="#ffffff" class="layer"/>
+  <text x="92" y="598" class="b">/etc/runboard/agent.toml</text>
+  <text x="304" y="598" class="s">(--config 로 바꾼다)</text>
+  <text x="92" y="616" class="m">server_url  token  node_name  node_id  active_interval …</text>
+  <text x="92" y="634" class="s">install-agent.sh 가 처음 설치 때만 만든다 (root:runboard 0640)</text>
+  <text x="92" y="650" class="s">node_id = 새 UUID. 파일이 있으면 다시 실행해도 그대로 둔다</text>
+  <text x="92" y="666" class="s">바꾸려면 파일을 고치고 systemctl restart runboard-agent</text>
+
+  <rect x="80" y="684" width="448" height="36" rx="8" fill="#ffffff" class="layer"/>
+  <text x="92" y="707" class="b">기본값</text>
+  <text x="160" y="707" class="s">호스트명 · 1초 / 30초 / 5초 · timeout 5초 · collector nvml</text>
+
+  <!-- ===== 스토리지 에이전트 ===== -->
+  <rect x="564" y="392" width="512" height="352" rx="12" fill="#f5f3ff" stroke="#ddd6fe"/>
+  <text x="580" y="416" class="b">스토리지 에이전트 runboard-storage-agent run</text>
+  <path d="M600,708 L600,438" class="arrow"/>
+  <text x="600" y="728" class="s" text-anchor="middle">이긴다</text>
+
+  <rect x="620" y="428" width="440" height="58" rx="8" fill="#ffffff" class="layer"/>
+  <text x="632" y="446" class="b">명령줄</text>
+  <text x="632" y="464" class="m">--server  --token  --node  --node-id</text>
+  <text x="632" y="480" class="m">--interval  --fake  --once  --print …</text>
+
+  <rect x="620" y="496" width="440" height="74" rx="8" fill="#ffffff" class="layer"/>
+  <text x="632" y="514" class="b">환경변수</text>
+  <text x="632" y="532" class="m">RUNBOARD_SERVER  RUNBOARD_TOKEN  RUNBOARD_NODE_NAME</text>
+  <text x="632" y="548" class="m">RUNBOARD_NODE_ID  RUNBOARD_INTERVAL</text>
+  <text x="632" y="564" class="s">빈 값은 없는 것으로 본다</text>
+
+  <rect x="620" y="580" width="440" height="94" rx="8" fill="#ffffff" class="layer"/>
+  <text x="632" y="598" class="b">/etc/runboard/storage-agent.toml</text>
+  <text x="904" y="598" class="s">(--config 로 바꾼다)</text>
+  <text x="632" y="616" class="m">server_url  token  node_name  node_id  interval</text>
+  <text x="632" y="632" class="m">smart  smart_interval  dir_usage_paths  exclude_mounts …</text>
+  <text x="632" y="650" class="s">start-storage-agent.sh 가 처음 설치 때만 만든다 (root 0600)</text>
+  <text x="632" y="666" class="s">smart_*·dir_usage_*·exclude_mounts·timeout 은 파일에만 있다</text>
+
+  <rect x="620" y="684" width="440" height="36" rx="8" fill="#ffffff" class="layer"/>
+  <text x="632" y="707" class="b">기본값</text>
+  <text x="700" y="707" class="s">짧은 호스트명, interval 10초, smart_interval 1800초, du 6시간</text>
+
+  <!-- 두 에이전트 공통 -->
+  <text x="24" y="770" class="s">두 에이전트 모두: 기본 경로의 설정 파일은 있을 때만 읽는다. 서버 주소와 --print 중 하나, 서버 주소가 있으면 토큰도 있어야 한다. 빠졌거나 값이 틀렸거나 --config 로 준 파일이 없으면 종료 코드 2.</text>
+  <text x="24" y="788" class="s">설치 스크립트를 --token 으로 다시 돌려도 있는 설정 파일은 바뀌지 않는다. 토큰을 바꾸려면 파일의 token 줄을 고치고 유닛을 다시 시작한다 (9장 '등록 토큰 바꾸기').</text>
+</svg>

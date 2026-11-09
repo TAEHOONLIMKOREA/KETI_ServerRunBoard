@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="812" viewBox="0 0 1200 812" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Segoe UI', sans-serif">
+  <!-- 보고 한 건의 처리 순서 (GPU·스토리지), tick, 조회. README_DEV.md 1장·3장. -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { fill: #111827; font-size: 13px; }
+      .h { font-size: 15px; font-weight: 700; }
+      .b { font-size: 13px; font-weight: 700; }
+      .s { font-size: 11.5px; fill: #475569; }
+      .l { font-size: 11.5px; font-weight: 700; fill: #475569; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+      .box { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.2; }
+      .arrow { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+      .lane { fill: none; stroke: #e2e8f0; stroke-width: 1; }
+    </style>
+  </defs>
+  <rect width="1200" height="812" fill="#ffffff"/>
+
+  <!-- ===== 1행: GPU 보고 ===== -->
+  <rect x="16" y="16" width="1168" height="150" rx="12" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="30" y="40" class="h">GPU 보고 한 건 (GPU 에이전트 → 서버, 동작 중 1초 / 유휴 30초)</text>
+
+  <rect x="30" y="56" width="132" height="54" rx="8" class="box"/>
+  <text x="96" y="78" class="b" text-anchor="middle">GPU 에이전트</text>
+  <text x="96" y="96" class="s" text-anchor="middle">1초 수집 → 보고</text>
+  <path d="M162,83 L188,83" class="arrow"/>
+
+  <rect x="190" y="56" width="150" height="54" rx="8" class="box"/>
+  <text x="265" y="78" class="b" text-anchor="middle">① 본문 검증</text>
+  <text x="265" y="96" class="s" text-anchor="middle">스키마 검증 · 틀리면 422</text>
+  <path d="M340,83 L366,83" class="arrow"/>
+
+  <rect x="368" y="56" width="150" height="54" rx="8" class="box"/>
+  <text x="443" y="78" class="b" text-anchor="middle">② 토큰 확인</text>
+  <text x="443" y="96" class="s" text-anchor="middle">노드·등록 토큰 · 틀리면 401</text>
+  <path d="M518,83 L544,83" class="arrow"/>
+
+  <rect x="546" y="56" width="150" height="54" rx="8" class="box"/>
+  <text x="621" y="78" class="b" text-anchor="middle">③ 시계 오차</text>
+  <text x="621" y="96" class="s" text-anchor="middle">60초 넘으면 수신 시각</text>
+  <path d="M696,83 L722,83" class="arrow"/>
+
+  <rect x="724" y="56" width="150" height="54" rx="8" class="box"/>
+  <text x="799" y="78" class="b" text-anchor="middle">④ 노드 찾기·등록</text>
+  <text x="799" y="96" class="s" text-anchor="middle">처음이면 Server_n 이름</text>
+  <path d="M874,83 L900,83" class="arrow"/>
+
+  <rect x="902" y="56" width="150" height="54" rx="8" class="box"/>
+  <text x="977" y="78" class="b" text-anchor="middle">⑤ 반영·판정·전이</text>
+  <text x="977" y="96" class="s" text-anchor="middle">노드·GPU 상태, 세션·작업</text>
+  <path d="M1052,83 L1078,83" class="arrow"/>
+
+  <rect x="1080" y="56" width="90" height="54" rx="8" class="box"/>
+  <text x="1125" y="78" class="b" text-anchor="middle">⑥ 저장</text>
+  <text x="1125" y="96" class="s" text-anchor="middle">→ 204</text>
+
+  <text x="902" y="128" class="s">새 프로세스: 판정 → 세션·작업</text>
+  <text x="902" y="144" class="s">2번 연속 빠지면 세션 종료</text>
+  <text x="546" y="128" class="s">기준 시각 = 측정 시각 (세션·샘플 시각에 쓴다)</text>
+  <text x="546" y="144" class="s">연결 상태는 늘 수신 시각으로 판정</text>
+  <text x="190" y="128" class="s">본문이 틀리면 토큰을 보기 전에 거절한다</text>
+  <text x="190" y="144" class="s">토큰은 서버가 시작할 때 읽는다</text>
+  <text x="1080" y="128" class="s">변경 즉시</text>
+  <text x="1080" y="144" class="s">샘플 30초</text>
+  <text x="1080" y="160" class="s">실패 → 500</text>
+
+  <!-- ===== 2행: 스토리지 보고 ===== -->
+  <rect x="16" y="182" width="1168" height="150" rx="12" fill="#f5f3ff" stroke="#ddd6fe"/>
+  <text x="30" y="206" class="h">스토리지 보고 한 건 (스토리지 에이전트 → 서버, 10초)</text>
+
+  <rect x="30" y="222" width="132" height="54" rx="8" class="box"/>
+  <text x="96" y="244" class="b" text-anchor="middle">스토리지 에이전트</text>
+  <text x="96" y="262" class="s" text-anchor="middle">10초 수집 → 보고</text>
+  <path d="M162,249 L188,249" class="arrow"/>
+
+  <rect x="190" y="222" width="150" height="54" rx="8" class="box"/>
+  <text x="265" y="244" class="b" text-anchor="middle">① 본문 검증</text>
+  <text x="265" y="262" class="s" text-anchor="middle">스키마·목록 상한 · 422</text>
+  <path d="M340,249 L366,249" class="arrow"/>
+
+  <rect x="368" y="222" width="150" height="54" rx="8" class="box"/>
+  <text x="443" y="244" class="b" text-anchor="middle">② 토큰 확인</text>
+  <text x="443" y="262" class="s" text-anchor="middle">같은 토큰 · 틀리면 401</text>
+  <path d="M518,249 L544,249" class="arrow"/>
+
+  <rect x="546" y="222" width="150" height="54" rx="8" class="box"/>
+  <text x="621" y="244" class="b" text-anchor="middle">③ 시계 오차</text>
+  <text x="621" y="262" class="s" text-anchor="middle">60초 넘으면 수신 시각</text>
+  <path d="M696,249 L722,249" class="arrow"/>
+
+  <rect x="724" y="222" width="150" height="54" rx="8" class="box"/>
+  <text x="799" y="244" class="b" text-anchor="middle">④ 노드 찾기·등록</text>
+  <text x="799" y="262" class="s" text-anchor="middle">처음이면 Storage_n 이름</text>
+  <path d="M874,249 L900,249" class="arrow"/>
+
+  <rect x="902" y="222" width="150" height="54" rx="8" class="box"/>
+  <text x="977" y="244" class="b" text-anchor="middle">⑤ 반영·노드 행</text>
+  <text x="977" y="262" class="s" text-anchor="middle">최신 상태 · 연결 정상</text>
+  <path d="M1052,249 L1078,249" class="arrow"/>
+
+  <rect x="1080" y="222" width="90" height="54" rx="8" class="box"/>
+  <text x="1125" y="244" class="b" text-anchor="middle">⑥ 5분 버킷</text>
+  <text x="1125" y="262" class="s" text-anchor="middle">→ 204</text>
+
+  <text x="190" y="294" class="s">①~③ 은 GPU 보고와 같다 (토큰도 같다)</text>
+  <text x="190" y="310" class="s">목록 길이 상한(볼륨 512 등)을 넘으면 422</text>
+  <text x="546" y="294" class="s">기준 시각 = 측정 시각 (버킷 시각에 쓴다)</text>
+  <text x="546" y="310" class="s">화면 이름은 GPU 노드와도 겹치지 않는다</text>
+  <text x="902" y="294" class="s">노드 행: 처음·정보가 바뀌면 바로, 아니면 30초</text>
+  <text x="902" y="310" class="s">버킷: 다음 구간의 보고면 열린 것을 먼저 쓴다</text>
+  <text x="902" y="326" class="s">용량은 마지막 값, 속도는 평균</text>
+
+  <!-- ===== 3행: tick ===== -->
+  <rect x="16" y="348" width="1168" height="242" rx="12" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <text x="30" y="372" class="h">tick (서버 안에서 10초마다 · 보고 처리와 같은 락)</text>
+  <text x="30" y="394" class="l">GPU 엔진</text>
+
+  <rect x="30" y="402" width="190" height="54" rx="8" class="box"/>
+  <text x="125" y="424" class="b" text-anchor="middle">연결 상태 판정</text>
+  <text x="125" y="442" class="s" text-anchor="middle">online → delayed → offline</text>
+  <path d="M220,429 L246,429" class="arrow"/>
+
+  <rect x="248" y="402" width="190" height="54" rx="8" class="box"/>
+  <text x="343" y="424" class="b" text-anchor="middle">비활성화 노드의 세션</text>
+  <text x="343" y="442" class="s" text-anchor="middle">실행 중 → 미확인</text>
+  <path d="M438,429 L464,429" class="arrow"/>
+
+  <rect x="466" y="402" width="190" height="54" rx="8" class="box"/>
+  <text x="561" y="424" class="b" text-anchor="middle">오래된 미확인 세션</text>
+  <text x="561" y="442" class="s" text-anchor="middle">24시간 지나면 종료</text>
+  <path d="M656,429 L682,429" class="arrow"/>
+
+  <rect x="684" y="402" width="150" height="54" rx="8" class="box"/>
+  <text x="759" y="424" class="b" text-anchor="middle">변경 저장</text>
+  <text x="759" y="442" class="s" text-anchor="middle">바뀐 작업·세션 → DB</text>
+  <path d="M834,429 L860,429" class="arrow"/>
+
+  <rect x="862" y="402" width="150" height="54" rx="8" class="box"/>
+  <text x="937" y="424" class="b" text-anchor="middle">5분 집계</text>
+  <text x="937" y="442" class="s" text-anchor="middle">닫힌 구간을 묶어 저장</text>
+  <path d="M1012,429 L1038,429" class="arrow"/>
+
+  <rect x="1040" y="402" width="130" height="54" rx="8" class="box"/>
+  <text x="1105" y="424" class="b" text-anchor="middle">보존 정리</text>
+  <text x="1105" y="442" class="s" text-anchor="middle">1시간마다</text>
+
+  <text x="30" y="474" class="s">지연: 마지막 보고 뒤 보고 주기 + 15초 · 비활성화: 보고 주기 + 30초 (동작 중 노드 31초, 유휴 노드 60초)</text>
+  <text x="30" y="490" class="s">화면의 연결 상태는 조회할 때마다 계산하고, 세션을 미확인으로 바꾸는 일은 tick 이 한다 (최대 10초 차이)</text>
+  <text x="862" y="474" class="s">락 밖에서 한다. 구간이 끝나고 60초 뒤에 닫힌다</text>
+  <text x="862" y="490" class="s">원본 7일 · 5분 집계 90일 · 끝난 세션 365일</text>
+
+  <text x="30" y="516" class="l">스토리지 엔진 (GPU 다음에)</text>
+
+  <rect x="30" y="524" width="190" height="54" rx="8" class="box"/>
+  <text x="125" y="546" class="b" text-anchor="middle">연결 상태 판정</text>
+  <text x="125" y="564" class="s" text-anchor="middle">바뀌면 DB 에 쓴다</text>
+  <path d="M220,551 L246,551" class="arrow"/>
+
+  <rect x="248" y="524" width="190" height="54" rx="8" class="box"/>
+  <text x="343" y="546" class="b" text-anchor="middle">닫힌 5분 버킷 저장</text>
+  <text x="343" y="564" class="s" text-anchor="middle">구간이 끝나고 60초 지난 것</text>
+
+  <text x="466" y="546" class="s">기준은 GPU 와 같다. 보고 주기 10초라 지연 25초 · 비활성화 40초</text>
+  <text x="466" y="562" class="s">보존 정리가 스토리지 버킷(90일)과 만료된 로그인 세션도 지운다 · 서버를 끌 때 열린 버킷도 쓴다</text>
+
+  <!-- ===== 4행: 조회 ===== -->
+  <rect x="16" y="606" width="1168" height="190" rx="12" fill="#f9fafb" stroke="#e5e7eb"/>
+  <text x="30" y="630" class="h">조회 (브라우저 → 서버 · 로그인 토큰은 Authorization: Session 헤더 · 이용자 이상)</text>
+
+  <rect x="30" y="646" width="132" height="136" rx="8" class="box"/>
+  <text x="96" y="706" class="b" text-anchor="middle">브라우저</text>
+  <text x="96" y="724" class="s" text-anchor="middle">탭이 보일 때만</text>
+  <path d="M162,674 L188,674" class="arrow"/>
+  <path d="M162,747 L188,747" class="arrow"/>
+
+  <rect x="190" y="646" width="470" height="56" rx="8" class="box"/>
+  <text x="204" y="668" class="b">1초 폴링 — GET /api/v1/overview, nodes, users, workloads</text>
+  <text x="204" y="688" class="s">메모리만 읽는다 (락). GPU 대시보드·전체 GPU 표·상세 화면·헤더</text>
+
+  <rect x="680" y="646" width="490" height="56" rx="8" class="box"/>
+  <text x="694" y="668" class="b">5초 폴링 — GET /api/v1/storage/overview, storage/nodes/{key}</text>
+  <text x="694" y="688" class="s">메모리만 읽는다. 스토리지 대시보드·상세 화면, 스토리지 화면의 헤더</text>
+
+  <rect x="190" y="712" width="470" height="70" rx="8" class="box"/>
+  <text x="204" y="734" class="b">60초 폴링 — 이력 차트 (24시간·7일)</text>
+  <text x="204" y="754" class="s">GET …/nodes/{key}/history · …/storage/nodes/{key}/history</text>
+  <text x="204" y="772" class="s">DB 를 읽는다. 24시간은 5분 288점, 7일은 1시간 168점</text>
+
+  <rect x="680" y="712" width="490" height="70" rx="8" class="box"/>
+  <text x="694" y="734" class="b">관리 화면 · 내 정보</text>
+  <text x="694" y="754" class="s">계정 탭 60초 · 서버(노드) 탭 10초 · 나머지 탭은 열 때와 고친 뒤</text>
+  <text x="694" y="772" class="s">내 정보(GET /api/v1/auth/me): 대기자 15초 · 관리자 60초</text>
+</svg>

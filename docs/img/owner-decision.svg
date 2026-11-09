@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="640" viewBox="0 0 1000 640" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Segoe UI', sans-serif">
+  <!-- 작업 유형과 소유자 판정 순서. README_DEV.md 3장 '작업 유형과 소유자 판정'. -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { fill: #111827; font-size: 13px; }
+      .h { font-size: 15px; font-weight: 700; }
+      .b { font-size: 13px; font-weight: 700; }
+      .s { font-size: 11.5px; fill: #475569; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+      .box { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.2; }
+      .q { fill: #fefce8; stroke: #eab308; stroke-width: 1.2; }
+      .ok { fill: #dcfce7; stroke: #22c55e; stroke-width: 1.2; }
+      .no { fill: #f3f4f6; stroke: #9ca3af; stroke-width: 1.2; }
+      .arrow { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+    </style>
+  </defs>
+  <rect width="1000" height="640" fill="#ffffff"/>
+  <text x="24" y="30" class="h">프로세스 하나를 처음 볼 때 — 에이전트가 보낸 사실만으로, 추정 없이</text>
+
+  <rect x="24" y="48" width="300" height="40" rx="8" class="box"/>
+  <text x="174" y="73" text-anchor="middle">보고의 프로세스 (GPU 를 쓰는 PID 하나)</text>
+  <path d="M174,88 L174,106" class="arrow"/>
+
+  <rect x="24" y="108" width="300" height="50" rx="8" class="q"/>
+  <text x="174" y="129" text-anchor="middle">실행 파일명이 owner.ignore_commands 에 있나?</text>
+  <text x="174" y="147" class="s" text-anchor="middle">기본 [Xorg] · 명령어가 비어 있으면 빼지 않는다</text>
+  <path d="M324,133 L388,133" class="arrow"/>
+  <text x="356" y="126" class="s" text-anchor="middle">예</text>
+  <rect x="390" y="108" width="250" height="50" rx="8" class="no"/>
+  <text x="515" y="129" text-anchor="middle">무시한다</text>
+  <text x="515" y="147" class="s" text-anchor="middle">세션·작업을 만들지 않고 점유에도 세지 않는다</text>
+  <path d="M174,158 L174,184" class="arrow"/>
+  <text x="186" y="176" class="s">아니오</text>
+
+  <!-- 유형 -->
+  <rect x="24" y="186" width="616" height="104" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="40" y="208" class="b">유형 — 먼저 맞는 것</text>
+  <text x="40" y="230">① 등록된 공용 서비스의 매칭 규칙에 맞는다</text>
+  <text x="56" y="246" class="s">실행 계정 · 컨테이너명 패턴 · 이미지 패턴 중 하나</text>
+  <text x="40" y="266">② 컨테이너 안의 프로세스다</text>
+  <text x="40" y="284">③ 그 밖</text>
+  <text x="560" y="230" class="m" text-anchor="end">shared_service</text>
+  <text x="560" y="266" class="m" text-anchor="end">container</text>
+  <text x="560" y="284" class="m" text-anchor="end">personal</text>
+  <text x="580" y="230" class="s">공용 서비스</text>
+  <text x="580" y="266" class="s">컨테이너</text>
+  <text x="580" y="284" class="s">개인</text>
+  <path d="M174,290 L174,316" class="arrow"/>
+
+  <!-- 소유자 -->
+  <rect x="24" y="318" width="616" height="298" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="40" y="340" class="b">소유자 — 위에서부터 보고, 소유자가 처음 나오는 규칙이 이긴다</text>
+
+  <rect x="40" y="352" width="440" height="40" rx="8" class="q"/>
+  <text x="52" y="369" class="b">1 라벨</text>
+  <text x="110" y="369">컨테이너 라벨 runboard.owner 값이 비어 있지 않다</text>
+  <text x="52" y="385" class="s">등록 사용자 이름·별칭이면 그 사용자, 아니면 라벨 값 그대로 (미등록 소유자)</text>
+  <path d="M480,372 L518,372" class="arrow"/>
+  <path d="M260,392 L260,404" class="arrow"/>
+
+  <rect x="40" y="406" width="440" height="40" rx="8" class="q"/>
+  <text x="52" y="423" class="b">2 컨테이너명 규칙</text>
+  <text x="160" y="423">이름 &lt;user&gt;_… / &lt;user&gt;-…, user 가 등록 사용자</text>
+  <text x="52" y="439" class="s">runboard.launcher 라벨이 있는(중계를 거친) 컨테이너에는 쓰지 않는다</text>
+  <path d="M480,426 L518,426" class="arrow"/>
+  <path d="M260,446 L260,458" class="arrow"/>
+
+  <rect x="40" y="460" width="440" height="40" rx="8" class="q"/>
+  <text x="52" y="477" class="b">3 서비스 담당자</text>
+  <text x="160" y="477">맞은 공용 서비스에 담당자가 있다</text>
+  <text x="52" y="493" class="s">유형이 공용 서비스여도 1·2번이 먼저 맞으면 그 사람이 소유자다</text>
+  <path d="M480,480 L518,480" class="arrow"/>
+  <path d="M260,500 L260,512" class="arrow"/>
+
+  <rect x="40" y="514" width="440" height="40" rx="8" class="q"/>
+  <text x="52" y="531" class="b">4 계정명</text>
+  <text x="120" y="531">실행 계정명이 등록 사용자 이름·별칭과 같다</text>
+  <text x="52" y="547" class="s">root(uid 0)에는 쓰지 않는다 · 비교는 대소문자 무시</text>
+  <path d="M480,534 L518,534" class="arrow"/>
+  <path d="M260,554 L260,566" class="arrow"/>
+
+  <rect x="40" y="568" width="440" height="36" rx="8" class="no"/>
+  <text x="52" y="590" class="b">5 없음</text>
+  <text x="110" y="590">소유자 미확인 — 이름을 짐작해 붙이지 않는다 (빗금 행, /users/_unknown)</text>
+
+  <rect x="520" y="352" width="104" height="202" rx="8" class="ok"/>
+  <text x="572" y="440" class="b" text-anchor="middle">소유자 확정</text>
+  <text x="572" y="458" class="s" text-anchor="middle">근거를 화면에</text>
+  <text x="572" y="472" class="s" text-anchor="middle">적는다</text>
+
+  <!-- 오른쪽 메모 -->
+  <text x="670" y="208" class="b">함께 알아 둘 것</text>
+  <text x="670" y="232" class="s">· 판정은 세션을 처음 볼 때 한 번. 등록 정보가</text>
+  <text x="670" y="248" class="s">  바뀌면 열린 작업을 다음 보고 때 다시 판정한다</text>
+  <text x="670" y="272" class="s">· 중계가 있는 노드에서 사람이 만든 컨테이너는</text>
+  <text x="670" y="288" class="s">  runboard.owner 가 붙어 1번으로 끝난다.</text>
+  <text x="670" y="304" class="s">  root 가 만든 컨테이너는 launcher 만 있어</text>
+  <text x="670" y="320" class="s">  2번을 건너뛰고 3번 아니면 미확인이다</text>
+  <text x="670" y="344" class="s">· 미등록 소유자는 중립색으로 보이고, 그 이름을</text>
+  <text x="670" y="360" class="s">  어떤 사용자의 별칭으로 등록하면 그 사용자가 된다</text>
+  <text x="670" y="384" class="s">· 담당자가 없는 공용 서비스는 4번으로 넘어간다</text>
+  <text x="670" y="408" class="s">· 라벨 runboard.project·runboard.job 은</text>
+  <text x="670" y="424" class="s">  작업의 프로젝트·작업 이름이 된다</text>
+  <text x="670" y="448" class="s">· 작업 이름: job 라벨 → 서비스 이름 → 컨테이너명 →</text>
+  <text x="670" y="464" class="s">  .py/.sh 인자 → -m 모듈 → 실행 파일명 → pid N</text>
+  <text x="670" y="488" class="s">· 작업 묶음 키: 컨테이너 ID, 아니면 pgid(없으면 PID)</text>
+  <text x="670" y="512" class="s">· 화면의 근거 표기: 라벨, 컨테이너명 규칙,</text>
+  <text x="670" y="528" class="s">  서비스 담당자, 계정명, 미확인</text>
+</svg>

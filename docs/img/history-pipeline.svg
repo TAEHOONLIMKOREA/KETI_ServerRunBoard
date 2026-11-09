@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="520" viewBox="0 0 1100 520" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Segoe UI', sans-serif">
+  <!-- 이력 집계 파이프라인. README_DEV.md 3장 '이력 집계', '보존 정리', '스토리지 노드', 6장 '이력', '스토리지'. -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { fill: #111827; font-size: 13px; }
+      .h { font-size: 15px; font-weight: 700; }
+      .b { font-size: 13px; font-weight: 700; }
+      .s { font-size: 11.5px; fill: #475569; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+      .box { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.2; }
+      .db { fill: #fffbeb; stroke: #f59e0b; stroke-width: 1.2; }
+      .arrow { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+    </style>
+  </defs>
+  <rect width="1100" height="520" fill="#ffffff"/>
+  <text x="24" y="30" class="h">이력: 두 종류 모두 5분 행으로 차트를 그린다 (24시간 = 5분 점 288개, 7일 = 1시간 점 168개)</text>
+
+  <!-- ===== GPU 노드 ===== -->
+  <text x="24" y="60" class="b">GPU 노드</text>
+  <text x="96" y="60" class="s">보고 → 원본 샘플(30초) → 5분 집계(tick) → 이력 API → 차트</text>
+
+  <rect x="24" y="70" width="140" height="100" rx="10" class="box"/>
+  <text x="94" y="94" class="b" text-anchor="middle">보고</text>
+  <text x="94" y="114" class="s" text-anchor="middle">동작 중 1초 / 유휴 30초</text>
+  <text x="94" y="130" class="s" text-anchor="middle">메모리의 최신 상태와</text>
+  <text x="94" y="144" class="s" text-anchor="middle">사용률 이력(120초)</text>
+  <text x="94" y="158" class="s" text-anchor="middle">을 갱신</text>
+  <path d="M164,120 L202,120" class="arrow"/>
+  <text x="183" y="108" class="s" text-anchor="middle">30초</text>
+  <text x="183" y="138" class="s" text-anchor="middle">노드별</text>
+
+  <rect x="204" y="70" width="230" height="100" rx="10" class="db"/>
+  <text x="319" y="92" class="m" text-anchor="middle">gpu_samples</text>
+  <text x="319" y="110" class="s" text-anchor="middle">원본 샘플 · GPU 당 한 행 · 7일 보존</text>
+  <text x="319" y="126" class="s" text-anchor="middle">ts · util_gpu · util_mem</text>
+  <text x="319" y="140" class="s" text-anchor="middle">mem_used_mb · temp_c · power_w</text>
+  <text x="319" y="154" class="s" text-anchor="middle">occupied (그때 열린 세션 유무)</text>
+  <path d="M434,120 L472,120" class="arrow"/>
+  <text x="453" y="108" class="s" text-anchor="middle">tick</text>
+  <text x="453" y="138" class="s" text-anchor="middle">+60초</text>
+
+  <rect x="474" y="70" width="240" height="100" rx="10" class="db"/>
+  <text x="594" y="92" class="m" text-anchor="middle">gpu_samples_5m</text>
+  <text x="594" y="110" class="s" text-anchor="middle">5분 구간(epoch 300의 배수) · 90일 보존</text>
+  <text x="594" y="126" class="s" text-anchor="middle">util_avg/max · mem_avg/max_mb</text>
+  <text x="594" y="140" class="s" text-anchor="middle">temp_max · power_avg</text>
+  <text x="594" y="154" class="s" text-anchor="middle">occupied_ratio · samples</text>
+  <path d="M714,120 L752,120" class="arrow"/>
+  <text x="733" y="108" class="s" text-anchor="middle">DB</text>
+  <text x="733" y="138" class="s" text-anchor="middle">읽기</text>
+
+  <rect x="754" y="70" width="322" height="100" rx="10" class="box"/>
+  <text x="915" y="92" class="b" text-anchor="middle">이력 API → 노드 상세 차트 (60초 폴링)</text>
+  <text x="766" y="114" class="m">GET /api/v1/nodes/{key}/history</text>
+  <text x="766" y="130" class="s">24h: 5분 점 288개 · 7d: 1시간 점 168개</text>
+  <text x="766" y="148" class="m">GET /api/v1/gpus/{uuid}/history</text>
+  <text x="766" y="162" class="s">step = raw(24시간 이내)·5m·1h. 화면은 쓰지 않는다</text>
+
+  <!-- ===== 스토리지 노드 ===== -->
+  <text x="24" y="202" class="b">스토리지 노드</text>
+  <text x="122" y="202" class="s">보고(10초) → 메모리의 열린 5분 버킷 → 닫히면 5분 행 → 이력 API → 차트. 원본 샘플 표는 없다</text>
+
+  <rect x="24" y="212" width="140" height="100" rx="10" class="box"/>
+  <text x="94" y="236" class="b" text-anchor="middle">보고</text>
+  <text x="94" y="256" class="s" text-anchor="middle">10초마다 (interval)</text>
+  <text x="94" y="272" class="s" text-anchor="middle">메모리의 최신 상태를</text>
+  <text x="94" y="286" class="s" text-anchor="middle">바꾸고 열린 버킷에</text>
+  <text x="94" y="300" class="s" text-anchor="middle">더한다</text>
+  <path d="M164,262 L202,262" class="arrow"/>
+  <text x="183" y="250" class="s" text-anchor="middle">보고</text>
+  <text x="183" y="280" class="s" text-anchor="middle">마다</text>
+
+  <rect x="204" y="212" width="230" height="100" rx="10" class="box"/>
+  <text x="319" y="234" class="b" text-anchor="middle">열린 5분 버킷 (메모리)</text>
+  <text x="319" y="252" class="s" text-anchor="middle">노드마다 하나 · 구간은 GPU 와 같다</text>
+  <text x="319" y="268" class="s" text-anchor="middle">용량 행마다 마지막 used·free</text>
+  <text x="319" y="282" class="s" text-anchor="middle">속도 4개는 합과 수 (null 은 뺀다)</text>
+  <text x="319" y="296" class="s" text-anchor="middle">보고 수 samples</text>
+  <path d="M434,262 L472,262" class="arrow"/>
+  <text x="453" y="250" class="s" text-anchor="middle">닫히면</text>
+  <text x="453" y="280" class="s" text-anchor="middle">쓴다</text>
+
+  <rect x="474" y="212" width="240" height="100" rx="10" class="db"/>
+  <text x="594" y="232" class="m" text-anchor="middle">storage_capacity_samples</text>
+  <text x="594" y="248" class="s" text-anchor="middle">용량 행(볼륨·ZFS 풀)마다 마지막 값</text>
+  <text x="594" y="268" class="m" text-anchor="middle">storage_io_samples</text>
+  <text x="594" y="284" class="s" text-anchor="middle">읽기·쓰기·수신·송신 평균 · samples</text>
+  <text x="594" y="300" class="s" text-anchor="middle">둘 다 90일 보존 (agg_days)</text>
+  <path d="M714,262 L752,262" class="arrow"/>
+  <text x="733" y="250" class="s" text-anchor="middle">DB</text>
+  <text x="733" y="280" class="s" text-anchor="middle">읽기</text>
+
+  <rect x="754" y="212" width="322" height="100" rx="10" class="box"/>
+  <text x="915" y="234" class="b" text-anchor="middle">이력 API → 스토리지 상세 차트 (60초 폴링)</text>
+  <text x="766" y="256" class="m">GET /api/v1/storage/nodes/{key}/history</text>
+  <text x="766" y="272" class="s">24h: 5분 점 288개 · 7d: 1시간 점 168개</text>
+  <text x="766" y="288" class="s">용량은 칸의 마지막 값, 속도는 samples 가중 평균</text>
+  <text x="766" y="304" class="s">차트: 용량 행마다 사용률 · 디스크 I/O · 네트워크</text>
+
+  <!-- ===== 알아 둘 것 ===== -->
+  <rect x="24" y="336" width="1052" height="166" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="40" y="360" class="b">알아 둘 것</text>
+  <text x="40" y="384" class="s">· 구간은 끝나고 clock_skew_max_s(60초)가 더 지나야 닫힌다. 시계가 늦은 노드의 샘플도 제 구간에 넣기 위해서다. 그래서 24시간 차트의 끝은 지금보다 1~6분 앞이다</text>
+  <text x="40" y="404" class="s">· 스토리지 버킷은 다음 구간의 보고가 오면 바로 쓰고, 보고가 없으면 구간이 닫힌 뒤 tick 이 쓴다. 서버를 끌 때는 열린 버킷도 쓴다. 쓰다 실패하면 버킷을 두고 다음에 다시 쓴다</text>
+  <text x="40" y="424" class="s">· 1시간 점은 5분 행을 samples 로 가중 평균하고, 최댓값은 최댓값 중 최댓값이다. 지표마다 null 은 빼고 계산한다. 스토리지 용량은 평균하지 않고 칸에서 가장 늦은 값을 쓴다</text>
+  <text x="40" y="444" class="s">· 서버가 시작하면 꺼져 있던 동안 밀린 GPU 집계를 먼저 채운다 (6시간씩 읽음, agg_days 보다 오래된 구간은 건너뜀). 실패해도 서버는 뜨고 다음 tick 에 다시 한다</text>
+  <text x="40" y="464" class="s">· 보존 정리는 시작 때 한 번, 그 뒤 1시간마다. 집계가 먼저이므로 지우기 전의 원본도 5분 행으로 남는다. 노드·GPU·등록 정보·공지·열린 세션은 지우지 않는다</text>
+  <text x="40" y="484" class="s">· 실패한 보고는 버리므로 서버가 멈춘 동안의 샘플은 없고 차트에 빈 자리로 보인다. 노드를 지워도 샘플·집계·버킷은 남지만 그 노드의 이력 API 는 404 다</text>
+</svg>

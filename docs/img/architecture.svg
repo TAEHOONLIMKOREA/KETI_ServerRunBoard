@@ -1,0 +1,193 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="860" viewBox="0 0 1200 860" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Segoe UI', sans-serif">
+  <!-- RunBoard 전체 구성. README_DEV.md 1장. 손으로 그린 SVG: 상자·글자 좌표를 직접 적는다. 주황 = 터미널 경로. -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrT" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/>
+    </marker>
+    <style>
+      text { fill: #111827; font-size: 13px; }
+      .h { font-size: 17px; font-weight: 700; }
+      .b { font-size: 14px; font-weight: 700; }
+      .s { font-size: 12px; fill: #475569; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+      .t { fill: #c2410c; }
+      .box { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1.2; }
+      .arrow { stroke: #475569; stroke-width: 1.8; fill: none; marker-end: url(#arr); }
+      .arrow2 { stroke: #475569; stroke-width: 1.8; fill: none; marker-end: url(#arr); marker-start: url(#arr); }
+      .tarrow { stroke: #c2410c; stroke-width: 1.8; fill: none; marker-end: url(#arrT); }
+      .tarrow2 { stroke: #c2410c; stroke-width: 1.8; fill: none; marker-end: url(#arrT); marker-start: url(#arrT); }
+    </style>
+  </defs>
+  <rect width="1200" height="860" fill="#ffffff"/>
+
+  <!-- ===== GPU 노드 ===== -->
+  <rect x="20" y="20" width="290" height="546" rx="14" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
+  <text x="36" y="50" class="h">GPU 노드</text>
+  <text x="36" y="70" class="s">노드마다 에이전트 하나가 systemd 서비스로 돈다</text>
+
+  <rect x="34" y="86" width="262" height="100" rx="10" class="box"/>
+  <text x="48" y="110" class="b">GPU 를 쓰는 것들</text>
+  <text x="48" y="132">학습·추론 프로세스 (호스트 계정)</text>
+  <text x="48" y="152">컨테이너 안 프로세스 (대개 root)</text>
+  <text x="48" y="172">공용 서비스 (Ollama, vLLM …)</text>
+
+  <path d="M165,188 L165,210" class="arrow"/>
+  <text x="174" y="204" class="s">수집 (읽기만 한다)</text>
+
+  <rect x="34" y="212" width="262" height="160" rx="10" class="box"/>
+  <text x="48" y="236" class="b">runboard-agent run</text>
+  <text x="48" y="254" class="s">계정 runboard · venv /opt/runboard</text>
+  <text x="48" y="278">NVML — GPU 지표, GPU 를 쓰는 프로세스</text>
+  <text x="48" y="298">/proc — 계정·명령어·pgid·cgroup</text>
+  <text x="48" y="318">Docker API — 컨테이너 이름·이미지·라벨</text>
+  <text x="48" y="342" class="s">수집 1초 · 보고 동작 중 1초 / 유휴 30초</text>
+  <text x="48" y="360" class="s">보고 스키마는 common 의 NodeReport</text>
+
+  <rect x="34" y="386" width="262" height="120" rx="10" class="box"/>
+  <text x="48" y="410" class="b">Docker 소켓 중계</text>
+  <text x="48" y="428" class="s">runboard-agent docker-proxy (root)</text>
+  <text x="48" y="452">docker 명령 → 중계 → dockerd</text>
+  <text x="48" y="472">컨테이너를 만든 계정을 라벨로 붙인다</text>
+  <text x="48" y="494" class="m" style="font-size:11px">runboard.launcher · runboard.owner</text>
+
+  <rect x="34" y="520" width="262" height="32" rx="10" class="box"/>
+  <text x="48" y="541"><tspan class="b">sshd</tspan> :22 — 터미널의 SSH 를 받는다</text>
+
+  <!-- ===== 스토리지 노드 ===== -->
+  <rect x="20" y="582" width="290" height="258" rx="14" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="36" y="612" class="h">스토리지 노드</text>
+  <text x="36" y="632" class="s">노드마다 에이전트 하나 (root, systemd)</text>
+
+  <rect x="34" y="646" width="262" height="32" rx="10" class="box"/>
+  <text x="48" y="667"><tspan class="b">sshd</tspan> :22 — 터미널의 SSH 를 받는다</text>
+
+  <rect x="34" y="692" width="262" height="134" rx="10" class="box"/>
+  <text x="48" y="716" class="b">runboard-storage-agent run</text>
+  <text x="48" y="734" class="s">계정 root · venv /opt/runboard-storage</text>
+  <text x="48" y="758">볼륨 용량, 디스크·NIC 속도, CPU·RAM</text>
+  <text x="48" y="778">md RAID · ZFS 풀 · SMART · du</text>
+  <text x="48" y="802" class="s">수집·보고 10초 · SMART 30분마다</text>
+  <text x="48" y="820" class="s">보고 스키마는 common 의 StorageReport</text>
+
+  <!-- ===== 보고 화살표 ===== -->
+  <path d="M296,292 L480,292" class="arrow"/>
+  <text x="389" y="280" class="m" style="font-size:11px" text-anchor="middle">/api/v1/report</text>
+  <text x="389" y="310" class="s" text-anchor="middle">POST · Bearer 토큰</text>
+  <text x="389" y="326" class="s" text-anchor="middle">재시도 2·4·8…60초</text>
+
+  <path d="M296,760 L480,760" class="arrow"/>
+  <text x="389" y="748" class="m" style="font-size:11px" text-anchor="middle">/api/v1/storage/report</text>
+  <text x="389" y="778" class="s" text-anchor="middle">POST · Bearer 토큰</text>
+  <text x="389" y="794" class="s" text-anchor="middle">재시도 2·4·8…60초</text>
+
+  <!-- ===== 터미널 SSH ===== -->
+  <path d="M482,536 L298,536" class="tarrow"/>
+  <path d="M482,662 L298,662" class="tarrow"/>
+  <text x="389" y="592" class="s t" text-anchor="middle">SSH :22 · 비밀번호</text>
+  <text x="389" y="608" class="s t" text-anchor="middle">등록한 호스트 키만</text>
+
+  <!-- ===== 서버 ===== -->
+  <rect x="468" y="20" width="352" height="820" rx="14" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.5"/>
+  <text x="484" y="48" class="h">서버 runboard-server</text>
+  <text x="484" y="68" class="s">FastAPI · 프로세스 하나 · 포트 55400 (컨테이너 8000)</text>
+
+  <rect x="482" y="80" width="324" height="96" rx="10" class="box"/>
+  <text x="496" y="102" class="b">api — 조회·관리·로그인 API</text>
+  <text x="496" y="124">query·storage: 이용자 이상 · admin: 관리자만</text>
+  <text x="496" y="144">accounts: 가입·로그인 공개, 계정 관리는 관리자</text>
+  <text x="496" y="164" class="s">조회는 메모리만 읽는다 (이력 차트만 DB)</text>
+
+  <rect x="482" y="188" width="324" height="164" rx="10" class="box"/>
+  <text x="496" y="210" class="b">core/engine — GPU 노드 상태와 판정</text>
+  <text x="496" y="232">api/ingest 가 받은 보고 → 메모리 최신 상태</text>
+  <text x="496" y="252">owner: 작업 유형·소유자 판정 (규칙만, 추정 없음)</text>
+  <text x="496" y="272">sessions: 세션·작업 생성·종료·미확인·복귀</text>
+  <text x="496" y="292">registry·notices: 등록 정보·공지 (DB → 메모리)</text>
+  <text x="496" y="312">tick 10초: 연결 상태 → 미확인 전이 → 저장</text>
+  <text x="496" y="332">→ 5분 집계 → 보존 정리 (1시간마다)</text>
+
+  <rect x="482" y="364" width="324" height="98" rx="10" class="box"/>
+  <text x="496" y="386" class="b">accounts — 로그인 계정과 세션</text>
+  <text x="496" y="408">가입 → 대기자 → 관리자 승인 → 이용자·관리자</text>
+  <text x="496" y="428">비밀번호는 scrypt 해시, 세션 토큰은 sha256 만</text>
+  <text x="496" y="448" class="s">세션 14일 (최대 30일) · 조회 캐시 5초 · 속도 제한</text>
+
+  <rect x="482" y="474" width="324" height="216" rx="10" class="box"/>
+  <text x="496" y="496" class="b">terminal — 노드 터미널 (웹 SSH)</text>
+  <text x="496" y="518">WebSocket ↔ asyncssh ↔ 노드 sshd (PTY)</text>
+  <text x="496" y="538">첫 메시지: 세션 토큰 · SSH 계정 · 비밀번호</text>
+  <text x="496" y="558">검사: 사이트 → 브라우저 주소 → 세션·역할</text>
+  <text x="496" y="578">→ 노드 주소 → 등록한 호스트 키 → 제한</text>
+  <text x="496" y="598">비밀번호로만 로그인 · 비밀번호는 남기지 않는다</text>
+  <text x="496" y="618">세션이 끝나면 (로그아웃·삭제·강등) 닫힌다</text>
+  <text x="496" y="642" class="s">기본은 내부망 브라우저만 (allowed_clients)</text>
+  <text x="496" y="660" class="s">동시 터미널: 계정 4 · 전체 32</text>
+  <text x="496" y="678" class="s">인증 실패: 10분에 계정·노드 3번, 노드 4번</text>
+
+  <rect x="482" y="702" width="324" height="124" rx="10" class="box"/>
+  <text x="496" y="724" class="b">storage/engine — 스토리지 노드</text>
+  <text x="496" y="746">api/ingest 가 받은 보고 → 메모리 최신 상태</text>
+  <text x="496" y="766">건강 판정: 양호·주의·위험 (용량·디스크·어레이)</text>
+  <text x="496" y="786">용량·속도 5분 버킷 → DB (끌 때 열린 버킷도)</text>
+  <text x="496" y="806">tick 10초: 연결 상태 → 닫힌 버킷 저장</text>
+
+  <!-- ===== 브라우저 ===== -->
+  <path d="M808,128 L918,128" class="arrow2"/>
+  <text x="870" y="118" class="m" text-anchor="middle">/api/v1/…</text>
+  <text x="870" y="146" class="s" text-anchor="middle">HTML·JS</text>
+  <text x="870" y="162" class="s" text-anchor="middle">(web/dist)</text>
+
+  <rect x="920" y="20" width="260" height="178" rx="14" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.5"/>
+  <text x="936" y="46" class="b" style="font-size:15px">브라우저 — React 화면</text>
+  <text x="936" y="68" class="m" xml:space="preserve">/  /gpus  /nodes/&lt;식별자&gt;</text>
+  <text x="936" y="86" class="m" xml:space="preserve">/storage  /storage/&lt;식별자&gt;</text>
+  <text x="936" y="104" class="m" xml:space="preserve">/users/&lt;이름&gt;  /workloads/&lt;ID&gt;</text>
+  <text x="936" y="122" class="m" xml:space="preserve">/manual  /admin  /account</text>
+  <text x="936" y="146" class="s">/login 외에는 로그인해야 열린다</text>
+  <text x="936" y="164" class="s">토큰은 Authorization: Session 헤더</text>
+  <text x="936" y="182" class="s">GPU 1초 · 스토리지 5초 · 이력 60초</text>
+
+  <!-- ===== DB ===== -->
+  <path d="M808,300 L918,300" class="arrow2"/>
+  <text x="870" y="272" class="s" text-anchor="middle">변경은 바로</text>
+  <text x="870" y="288" class="s" text-anchor="middle">샘플 30초마다</text>
+  <text x="870" y="318" class="s" text-anchor="middle">시작 때 복원</text>
+  <text x="870" y="334" class="s" text-anchor="middle">이력 차트</text>
+
+  <rect x="920" y="236" width="260" height="264" rx="14" fill="#fffbeb" stroke="#fbbf24" stroke-width="1.5"/>
+  <text x="936" y="262" class="h" style="font-size:15px">PostgreSQL 15 이상</text>
+  <text x="936" y="286">nodes · gpus — GPU 노드·GPU</text>
+  <text x="936" y="306">gpu_samples — 원본 샘플 (7일)</text>
+  <text x="936" y="326">gpu_samples_5m — 5분 집계 (90일)</text>
+  <text x="936" y="346">workloads · gpu_sessions (365일)</text>
+  <text x="936" y="366">users · services · notices</text>
+  <text x="936" y="386">storage_nodes — 스토리지 노드</text>
+  <text x="936" y="406">storage_capacity_samples ·</text>
+  <text x="936" y="426">storage_io_samples — 5분 (90일)</text>
+  <text x="936" y="446">ssh_targets — 터미널 주소·호스트 키</text>
+  <text x="936" y="466">accounts · auth_sessions</text>
+  <text x="936" y="488" class="s">서버 하나만 이 DB 를 쓴다</text>
+
+  <!-- ===== 터미널 창 ===== -->
+  <path d="M808,572 L918,572" class="tarrow2"/>
+  <text x="870" y="562" class="s t" text-anchor="middle">WebSocket</text>
+  <text x="870" y="590" class="s t" text-anchor="middle">입력·출력</text>
+
+  <rect x="920" y="520" width="260" height="104" rx="14" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.5"/>
+  <text x="936" y="546" class="b" style="font-size:15px">브라우저 — 터미널 창</text>
+  <text x="936" y="568" class="m">/terminal/&lt;종류&gt;/&lt;식별자&gt;</text>
+  <text x="936" y="590" class="s">카드의 터미널 버튼이 여는 작은 창</text>
+  <text x="936" y="608" class="s">xterm · SSH 계정·비밀번호를 적는다</text>
+
+  <!-- ===== 메모 ===== -->
+  <text x="920" y="664" class="s">에이전트는 사실만 보낸다.</text>
+  <text x="920" y="682" class="s">작업의 유형·소유자와 스토리지 건강은</text>
+  <text x="920" y="700" class="s">서버가 판정한다.</text>
+  <text x="920" y="728" class="s">보고·조회·관리·화면·터미널이 모두</text>
+  <text x="920" y="746" class="s">http://&lt;서버&gt;:55400 하나를 쓴다.</text>
+  <text x="920" y="774" class="s">터미널의 SSH 는 서버가 노드로 연다.</text>
+  <text x="920" y="792" class="s">노드가 보는 접속 주소는 서버다.</text>
+</svg>

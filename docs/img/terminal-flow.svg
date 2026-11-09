@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="712" viewBox="0 0 1200 712" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Segoe UI', sans-serif">
+  <!-- 노드 터미널 (웹 SSH). README_DEV.md 3장 '터미널'·6장 '터미널'. 주황 = 터미널 경로. -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrT" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/>
+    </marker>
+    <style>
+      text { fill: #111827; font-size: 13px; }
+      .h { font-size: 15px; font-weight: 700; }
+      .b { font-size: 13px; font-weight: 700; }
+      .s { font-size: 11.5px; fill: #475569; }
+      .l { font-size: 11.5px; font-weight: 700; fill: #475569; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
+      .t { fill: #c2410c; }
+      .box { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.2; }
+      .arrow { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+      .tarrow { stroke: #c2410c; stroke-width: 1.6; fill: none; marker-end: url(#arrT); }
+    </style>
+  </defs>
+  <rect width="1200" height="712" fill="#ffffff"/>
+  <text x="24" y="30" class="h">노드 터미널: 창 ↔ 서버 (WebSocket) ↔ 노드 (SSH). 서버가 비밀번호로 로그인하고 비밀번호는 남기지 않는다</text>
+
+  <!-- ===== 0. 호스트 키 등록 (관리자, 먼저) ===== -->
+  <rect x="16" y="46" width="1168" height="104" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="30" y="68" class="b">처음 한 번 — 관리자가 노드의 호스트 키를 등록한다 (자동 등록 없음)</text>
+  <text x="640" y="68" class="s">지문 확인 (노드에서):</text>
+  <text x="752" y="68" class="m">cat /etc/ssh/ssh_host_*_key.pub | ssh-keygen -lf -</text>
+
+  <rect x="30" y="82" width="250" height="54" rx="8" class="box"/>
+  <text x="155" y="104" class="b" text-anchor="middle">관리 &gt; 서버(노드) 탭의 '등록'</text>
+  <text x="155" y="122" class="s" text-anchor="middle">또는 터미널 창의 '호스트 키 등록'</text>
+  <path d="M280,109 L306,109" class="arrow"/>
+
+  <rect x="308" y="82" width="320" height="54" rx="8" class="box"/>
+  <text x="468" y="104" class="m" text-anchor="middle">POST /api/v1/admin/nodes/&lt;식별자&gt;/ssh-key</text>
+  <text x="468" y="122" class="s" text-anchor="middle">?kind=gpu|storage · 관리자만</text>
+  <path d="M628,109 L654,109" class="arrow"/>
+
+  <rect x="656" y="82" width="250" height="54" rx="8" class="box"/>
+  <text x="781" y="104" class="b" text-anchor="middle">서버 → 노드 sshd (같은 주소)</text>
+  <text x="781" y="122" class="s" text-anchor="middle">키 교환까지만, 자격 증명은 안 보낸다</text>
+  <path d="M906,109 L932,109" class="arrow"/>
+
+  <rect x="934" y="82" width="236" height="54" rx="8" class="box"/>
+  <text x="1052" y="104" class="b" text-anchor="middle">ssh_targets 에 저장</text>
+  <text x="1052" y="122" class="s" text-anchor="middle">공개 키 한 줄 · 지문 SHA256:…</text>
+
+  <!-- ===== 1. 터미널 창 ===== -->
+  <rect x="24" y="170" width="276" height="146" rx="12" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.2"/>
+  <text x="38" y="192" class="b">브라우저 — 터미널 창</text>
+  <text x="38" y="210" class="m">/terminal/&lt;종류&gt;/&lt;식별자&gt;</text>
+  <text x="38" y="232" class="s">① 열 수 있는지 먼저 읽는다 (이용자 이상)</text>
+  <text x="38" y="248" class="m">GET …/terminal/&lt;종류&gt;/&lt;식별자&gt;</text>
+  <text x="38" y="264" class="s">→ 열 수 있는가 · 까닭 · 주소 · 지문</text>
+  <text x="38" y="286" class="s">② SSH 계정·비밀번호를 적고 연결한다</text>
+  <text x="38" y="302" class="s">비밀번호 칸은 보낸 뒤 비운다</text>
+
+  <path d="M162,316 L162,338" class="tarrow"/>
+  <text x="172" y="332" class="s t">WebSocket 을 연다</text>
+
+  <rect x="24" y="340" width="276" height="160" rx="12" fill="#fff7ed" stroke="#fdba74" stroke-width="1.2"/>
+  <text x="38" y="362" class="b">첫 메시지 (10초 안에 한 번)</text>
+  <text x="38" y="382" class="m">{"type": "connect",</text>
+  <text x="48" y="398" class="m">"token": &lt;세션 토큰&gt;,</text>
+  <text x="48" y="414" class="m">"username": &lt;SSH 계정&gt;,</text>
+  <text x="48" y="430" class="m">"password": &lt;비밀번호&gt;,</text>
+  <text x="48" y="446" class="m">"cols": …, "rows": …}</text>
+  <text x="38" y="468" class="s">WebSocket 에는 헤더를 못 붙여 토큰도 여기로</text>
+  <text x="38" y="484" class="s">그 뒤 resize, 바이너리 프레임 = 입력</text>
+
+  <path d="M300,420 L378,420" class="tarrow"/>
+  <text x="339" y="410" class="s t" text-anchor="middle">WebSocket</text>
+  <text x="339" y="436" class="s t" text-anchor="middle">…/ws</text>
+
+  <!-- ===== 2. 서버 검사 ===== -->
+  <rect x="380" y="170" width="450" height="390" rx="14" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.5"/>
+  <text x="396" y="194" class="h">서버 — 검사 (먼저 걸린 하나로 거절)</text>
+  <text x="396" y="216" class="l">소켓을 받자마자 (로그인 전)</text>
+  <text x="396" y="236">① 다른 사이트의 페이지가 연 소켓 (Origin ≠ Host)</text>
+  <text x="396" y="256">② terminal.enabled · 브라우저 주소 (allowed_clients)</text>
+  <text x="396" y="276">③ 첫 메시지를 기다리는 자리: 주소당 4, 전체 16</text>
+  <text x="396" y="300" class="l">첫 메시지를 받은 뒤</text>
+  <text x="396" y="320">④ 메시지 형식 (10초 안에 오지 않으면 끊는다)</text>
+  <text x="396" y="340">⑤ 세션 토큰 → 계정, 이용자 이상 (대기자 거절)</text>
+  <text x="396" y="360">⑥ 노드 (GPU·스토리지)</text>
+  <text x="396" y="380">⑦ 노드 주소: 관리자 주소, 없으면 보고된 IP</text>
+  <text x="418" y="396" class="s">보고된 IP 는 IP 글자여야 하고 allowed_networks 안</text>
+  <text x="396" y="416">⑧ 등록한 호스트 키가 있는가</text>
+  <text x="396" y="436">⑨ 동시 터미널: 계정 4 · 전체 32</text>
+  <text x="396" y="456">⑩ 인증 실패 (흐르는 10분): 계정·노드 3번, 노드 4번</text>
+  <text x="418" y="472" class="s">인증 결과를 기다리는 접속도 센다</text>
+
+  <rect x="396" y="484" width="418" height="64" rx="10" class="box"/>
+  <text x="410" y="504" class="b">asyncssh → 노드 sshd :22</text>
+  <text x="410" y="522" class="s">등록한 키만 믿는다 · 키보드 대화형 → password, 비밀번호는 한 번</text>
+  <text x="410" y="538" class="s">개인 키·~/.ssh·ssh-agent·서버의 SSH 설정은 쓰지 않는다</text>
+
+  <!-- ===== 3. 노드 ===== -->
+  <rect x="890" y="170" width="286" height="390" rx="14" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="906" y="194" class="h">노드 (GPU·스토리지)</text>
+  <text x="906" y="220">노드 계정의 비밀번호로 로그인</text>
+  <text x="906" y="238" class="s">키보드 대화형, 안 되면 password</text>
+  <text x="906" y="262">로그인 셸 (PTY xterm-256color)</text>
+  <text x="906" y="286">모든 로그인이 서버 주소에서 온다</text>
+  <text x="906" y="304" class="s">fail2ban 기본 sshd 감옥은 10분에 5번이면</text>
+  <text x="906" y="320" class="s">막는다. 그래서 노드마다 4번까지만 보낸다</text>
+  <text x="906" y="336" class="s">fail2ban 을 쓰면 ignoreip 에 서버 주소</text>
+  <text x="906" y="364">SSH 주소·포트는 관리 화면에서 정한다</text>
+  <text x="906" y="382" class="s">비우면 보고된 IP · 22</text>
+  <text x="906" y="406">접속 제한 시간 10초 (인증까지)</text>
+  <text x="906" y="424" class="s">terminal.connect_timeout_s</text>
+
+  <rect x="906" y="484" width="254" height="64" rx="10" class="box"/>
+  <text x="920" y="504" class="b">sshd :22</text>
+  <text x="920" y="522" class="s">등록한 키와 다른 키를 내면</text>
+  <text x="920" y="538" class="s">서버가 끊는다 (4403)</text>
+
+  <!-- ===== 연결 뒤 · 비밀번호 · 닫는 코드 ===== -->
+  <rect x="24" y="576" width="372" height="120" rx="10" class="box"/>
+  <text x="38" y="598" class="b">연결 뒤</text>
+  <text x="38" y="618" class="s">status connected (주소·포트·계정·지문)</text>
+  <text x="38" y="634" class="s">입력·출력은 바이너리 프레임 그대로, 창 크기는 resize</text>
+  <text x="38" y="650" class="s">30초마다, 로그아웃·역할 변경·삭제 때는 바로 세션을 본다</text>
+  <text x="38" y="666" class="s">세션이 끝나면 4401, 대기자로 바뀌면 4403 으로 닫는다</text>
+  <text x="38" y="682" class="s">셸이 끝나면 exit 와 1000</text>
+
+  <rect x="412" y="576" width="376" height="120" rx="10" fill="#fff7ed" stroke="#fdba74" stroke-width="1.2"/>
+  <text x="426" y="598" class="b">비밀번호</text>
+  <text x="426" y="618" class="s">접속 메시지로 받아 SSH 인증에 한 번 보낸다</text>
+  <text x="426" y="634" class="s">DB·로그에 남기지 않는다 (접속 메시지는 로그에 안 쓴다)</text>
+  <text x="426" y="650" class="s">브라우저는 SSH 계정만 노드별로 기억한다</text>
+  <text x="426" y="666" class="s">평문 HTTP 라 그대로 오간다</text>
+  <text x="426" y="682" class="s">그래서 기본은 내부망 브라우저만 연다</text>
+
+  <rect x="804" y="576" width="372" height="120" rx="10" class="box"/>
+  <text x="818" y="598" class="b">실패하면 error 메시지를 보내고 닫는다</text>
+  <text x="818" y="618" class="s">4400 잘못된 메시지 · 4401 세션</text>
+  <text x="818" y="634" class="s">4403 허용 안 됨·제한·호스트 키</text>
+  <text x="818" y="650" class="s">4404 노드 · 1011 SSH 실패 (인증·연결)</text>
+  <text x="818" y="666" class="s">1000 정상 종료 (셸 종료)</text>
+
+  <!-- 노드 패널 위에 그린다 (화살촉이 가리지 않게) -->
+  <path d="M814,516 L904,516" class="tarrow"/>
+  <text x="860" y="506" class="s t" text-anchor="middle">SSH :22</text>
+</svg>

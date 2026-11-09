@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="330" viewBox="0 0 1100 330" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Segoe UI', sans-serif">
+  <!-- 에이전트의 수집·보고 주기와 재시도. README_DEV.md 2장 '보고 주기', '실패 처리'. -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { fill: #111827; font-size: 13px; }
+      .h { font-size: 15px; font-weight: 700; }
+      .s { font-size: 12px; fill: #475569; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+      .axis { stroke: #94a3b8; stroke-width: 1.5; }
+      .tick-dense { stroke: #2563eb; stroke-width: 14; stroke-dasharray: 2 10; }
+      .tick-sparse { stroke: #2563eb; stroke-width: 14; stroke-dasharray: 2 118; }
+      .tick-grace { stroke: #f59e0b; stroke-width: 14; stroke-dasharray: 2 10; }
+      .tick-retry { stroke: #dc2626; stroke-width: 14; }
+      .tick-collect { stroke: #cbd5e1; stroke-width: 6; stroke-dasharray: 1 11; }
+    </style>
+  </defs>
+  <rect width="1100" height="330" fill="#ffffff"/>
+
+  <text x="24" y="30" class="h">GPU 에이전트: 수집은 늘 1초마다, 보고는 GPU 동작 여부에 따라</text>
+
+  <!-- 수집 줄 -->
+  <text x="24" y="66" class="s">수집 (NVML·/proc·Docker)</text>
+  <path d="M200,62 L1060,62" class="tick-collect"/>
+  <text x="200" y="86" class="s">1초마다 (active_interval). GPU 가 놀아도 같다</text>
+
+  <!-- 보고 줄 -->
+  <text x="24" y="134" class="s">보고 (POST /api/v1/report)</text>
+  <path d="M200,130 L1060,130" class="axis"/>
+  <path d="M200,130 L500,130" class="tick-dense"/>
+  <path d="M500,130 L560,130" class="tick-grace"/>
+  <path d="M560,130 L920,130" class="tick-sparse"/>
+  <path d="M920,130 L1060,130" class="tick-dense"/>
+
+  <!-- 구간 설명 -->
+  <path d="M200,148 L500,148" class="axis"/>
+  <text x="350" y="166" text-anchor="middle">GPU 동작 중 — 1초마다</text>
+  <text x="350" y="182" class="s" text-anchor="middle">프로세스가 있거나 사용률 &gt; 0</text>
+  <text x="350" y="198" class="m" text-anchor="middle">report_interval_s = 1</text>
+
+  <path d="M500,148 L560,148" class="axis"/>
+  <text x="530" y="166" text-anchor="middle">멈춤 뒤 5초</text>
+  <text x="530" y="182" class="s" text-anchor="middle">idle_grace: 1초 유지</text>
+  <text x="530" y="198" class="s" text-anchor="middle">끝난 작업이 2초쯤에 빠짐</text>
+
+  <path d="M560,148 L920,148" class="axis"/>
+  <text x="740" y="166" text-anchor="middle">유휴 — 30초마다 (idle_interval)</text>
+  <text x="740" y="182" class="s" text-anchor="middle">모든 GPU 에 프로세스 없고 사용률 0</text>
+  <text x="740" y="198" class="m" text-anchor="middle">report_interval_s = 30</text>
+
+  <path d="M920,148 L1060,148" class="axis"/>
+  <text x="990" y="166" text-anchor="middle">작업 시작</text>
+  <text x="990" y="182" class="s" text-anchor="middle">다음 수집(1초 안)에</text>
+  <text x="990" y="198" class="s" text-anchor="middle">바로 보고</text>
+
+  <!-- 실패 줄 -->
+  <text x="24" y="250" class="s">보고 실패 → 재시도</text>
+  <path d="M200,246 L1060,246" class="axis"/>
+  <path d="M200,246 L202,246" class="tick-retry"/>
+  <path d="M232,246 L234,246" class="tick-retry"/>
+  <path d="M296,246 L298,246" class="tick-retry"/>
+  <path d="M424,246 L426,246" class="tick-retry"/>
+  <path d="M680,246 L682,246" class="tick-retry"/>
+  <path d="M936,246 L938,246" class="tick-retry"/>
+  <text x="216" y="272" class="s" text-anchor="middle">2초</text>
+  <text x="264" y="272" class="s" text-anchor="middle">4초</text>
+  <text x="360" y="272" class="s" text-anchor="middle">8초</text>
+  <text x="552" y="272" class="s" text-anchor="middle">16초</text>
+  <text x="808" y="272" class="s" text-anchor="middle">32초</text>
+  <text x="998" y="272" class="s" text-anchor="middle">그 뒤 60초씩</text>
+  <text x="200" y="298" class="s">실패 = 연결 실패, 시간 초과, 2xx 아닌 응답. 기다리는 동안에도 1초마다 수집하고, 다시 보낼 때는 그때의 최신 상태를 보낸다. 실패한 보고는 버린다 (쌓아 두지 않는다)</text>
+  <text x="200" y="316" class="s">성공하면 바로 원래 주기로. 서버가 다시 뜬 뒤 에이전트가 붙기까지 최대 60초</text>
+</svg>

@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="578" viewBox="0 0 1100 578" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Segoe UI', sans-serif">
+  <!-- 노드 연결 상태와 세션 상태 전이. README_DEV.md 3장 '연결 상태', '작업과 세션'. -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { fill: #111827; font-size: 13px; }
+      .h { font-size: 15px; font-weight: 700; }
+      .b { font-size: 13px; font-weight: 700; }
+      .s { font-size: 11.5px; fill: #475569; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+      .arrow { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+      .seg { stroke-width: 12; }
+      .mark { stroke: #475569; stroke-width: 1.5; }
+    </style>
+  </defs>
+  <rect width="1100" height="578" fill="#ffffff"/>
+
+  <!-- ===== 노드 연결 상태 ===== -->
+  <rect x="16" y="16" width="1068" height="248" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="30" y="40" class="h">노드 연결 상태 — 마지막 보고 뒤 지난 시간으로 정한다</text>
+
+  <path d="M120,110 L400,110" class="seg" stroke="#22c55e"/>
+  <path d="M400,110 L600,110" class="seg" stroke="#facc15"/>
+  <path d="M600,110 L1050,110" class="seg" stroke="#cbd5e1"/>
+  <text x="260" y="90" class="b" text-anchor="middle">정상 online (초록 점)</text>
+  <text x="500" y="90" class="b" text-anchor="middle">지연 delayed (노랑)</text>
+  <text x="760" y="90" class="b" text-anchor="middle">비활성화 offline (회색) — 지울 때까지 남는다</text>
+
+  <path d="M120,98 L120,124" class="mark"/>
+  <text x="120" y="140" class="s" text-anchor="middle">마지막 보고</text>
+  <path d="M400,98 L400,124" class="mark"/>
+  <text x="400" y="140" class="s" text-anchor="middle">보고 주기 + 15초</text>
+  <text x="400" y="154" class="m" text-anchor="middle">delayed_s</text>
+  <path d="M600,98 L600,124" class="mark"/>
+  <text x="600" y="140" class="s" text-anchor="middle">보고 주기 + 30초</text>
+  <text x="600" y="154" class="m" text-anchor="middle">offline_s</text>
+  <path d="M700,98 L700,124" class="mark"/>
+  <text x="700" y="140" class="s" text-anchor="middle">다음 tick (10초 안)</text>
+  <text x="700" y="154" class="s" text-anchor="middle">열린 세션 → 미확인</text>
+  <path d="M1000,98 L1000,124" class="mark"/>
+  <text x="1000" y="140" class="s" text-anchor="middle">24시간</text>
+  <text x="1000" y="154" class="s" text-anchor="middle">미확인 세션 종료</text>
+  <text x="1000" y="168" class="m" text-anchor="middle">node_offline_timeout</text>
+
+  <text x="30" y="196" class="s">보고 주기는 에이전트가 보고에 적은 report_interval_s 다. GPU 노드 동작 중(1초): 16초 지연 · 31초 비활성화. 유휴(30초): 45초 · 60초</text>
+  <text x="30" y="214" class="s">스토리지 노드(기본 10초): 25초 · 40초. 재시작 직후 복원된 GPU 노드(0): 15초 · 30초. 열린 세션의 미확인·24시간 종료는 GPU 노드에만 있다</text>
+  <text x="30" y="232" class="s">보고가 다시 오면 그 보고에서 바로 정상이 된다. 화면의 연결 상태는 조회할 때마다 계산하고, 세션을 미확인으로 바꾸는 것은 tick 이므로 최대 10초 늦다</text>
+  <text x="30" y="250" class="s">돌아온 노드의 첫 보고: 같은 키의 세션은 실행 중으로, 보고에 없는 세션은 lost_while_offline 로, 부팅 ID 가 바뀌었으면 전부 node_rebooted 로 끝난다</text>
+
+  <!-- ===== 세션 상태 ===== -->
+  <rect x="16" y="280" width="1068" height="282" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="30" y="304" class="h">세션 상태 — 세션 = (노드, GPU, 부팅 ID, PID, 프로세스 시작 시각) 하나의 점유 구간. 작업은 세션의 묶음</text>
+
+  <path d="M40,366 L128,366" class="arrow"/>
+  <text x="84" y="352" class="s" text-anchor="middle">보고에 새 키</text>
+
+  <rect x="130" y="344" width="150" height="44" rx="22" fill="#dcfce7" stroke="#22c55e" stroke-width="1.5"/>
+  <text x="205" y="364" class="b" text-anchor="middle">실행 중 active</text>
+  <text x="205" y="380" class="s" text-anchor="middle">보고에 보인다</text>
+
+  <rect x="640" y="344" width="150" height="44" rx="22" fill="#ffedd5" stroke="#f97316" stroke-width="1.5"/>
+  <text x="715" y="364" class="b" text-anchor="middle">미확인 unknown</text>
+  <text x="715" y="380" class="s" text-anchor="middle">지금 도는지 모른다</text>
+
+  <rect x="385" y="488" width="150" height="44" rx="22" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="460" y="508" class="b" text-anchor="middle">종료 ended</text>
+  <text x="460" y="524" class="s" text-anchor="middle">사유는 ended_reason</text>
+
+  <path d="M280,356 L638,356" class="arrow"/>
+  <text x="459" y="340" class="s" text-anchor="middle">노드가 비활성화됐다 (tick) · 서버가 다시 시작했다 (복원된 세션 전부)</text>
+  <path d="M640,378 L282,378" class="arrow"/>
+  <text x="459" y="402" class="s" text-anchor="middle">돌아온 노드의 첫 보고에 같은 키가 있다 (빈 시간은 unknown_seconds 에 더한다)</text>
+
+  <path d="M205,388 L420,486" class="arrow"/>
+  <text x="40" y="430" class="m">exited</text>
+  <text x="40" y="444" class="s">연속 2번의 보고에서 빠졌다 (session_miss_reports)</text>
+  <text x="40" y="466" class="m">node_rebooted</text>
+  <text x="40" y="480" class="s">보고의 부팅 ID 가 바뀌었다 (그 노드의 열린 세션 전부)</text>
+  <text x="40" y="502" class="m">node_removed</text>
+  <text x="40" y="516" class="s">노드를 지웠다 (실행 중·미확인 모두)</text>
+
+  <path d="M715,388 L500,486" class="arrow"/>
+  <text x="640" y="430" class="m">lost_while_offline</text>
+  <text x="640" y="444" class="s">돌아온 노드의 첫 보고에 그 키가 없다</text>
+  <text x="640" y="466" class="m">node_offline_timeout</text>
+  <text x="640" y="480" class="s">미확인인 채 마지막 관측 뒤 24시간 (offline_close_after_s)</text>
+  <text x="640" y="502" class="m">node_replaced</text>
+  <text x="640" y="516" class="s">식별자가 바뀐 노드가 같은 프로세스를 이어받았다</text>
+
+  <text x="30" y="552" class="s">작업 상태: 실행 중 세션이 있으면 실행 중, 미확인 세션만 있으면 미확인, 둘 다 없으면 종료. 종료 시각은 사유와 상관없이 마지막으로 보인 시각이다</text>
+</svg>

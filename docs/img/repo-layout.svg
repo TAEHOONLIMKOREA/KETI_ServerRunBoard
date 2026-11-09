@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440" viewBox="0 0 1200 440" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', 'Segoe UI', sans-serif">
+  <!-- 레포 구성과 패키지 의존. README_DEV.md 10장. -->
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { fill: #111827; font-size: 13px; }
+      .h { font-size: 15px; font-weight: 700; }
+      .b { font-size: 13px; font-weight: 700; }
+      .s { font-size: 11.5px; fill: #475569; }
+      .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+      .box { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.2; }
+      .arrow { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+      .dash { stroke: #94a3b8; stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; marker-end: url(#arr); }
+    </style>
+  </defs>
+  <rect width="1200" height="440" fill="#ffffff"/>
+  <text x="24" y="30" class="h">Python 패키지 넷 + 웹 하나 · 화살표 = 의존(import)</text>
+
+  <!-- 1행: GPU 에이전트 · 서버 · 웹 -->
+  <rect x="24" y="56" width="270" height="130" rx="10" class="box"/>
+  <text x="36" y="78" class="b">agent_gpu/</text>
+  <text x="118" y="78" class="m">runboard-agent</text>
+  <text x="36" y="98" class="s">import 이름은 그대로 runboard_agent</text>
+  <text x="36" y="118" class="s">main.py · config.py · cadence.py</text>
+  <text x="36" y="134" class="s">collector/nvml.py · fake.py · enrich.py</text>
+  <text x="36" y="150" class="s">masking.py · reporter.py · dockerproxy.py</text>
+  <text x="36" y="170" class="s">systemd/ 유닛 · Dockerfile</text>
+
+  <rect x="440" y="56" width="350" height="166" rx="10" class="box"/>
+  <text x="452" y="78" class="b">server/</text>
+  <text x="510" y="78" class="m">runboard-server</text>
+  <text x="452" y="98" class="s">main.py · cli.py · config.py · middleware.py</text>
+  <text x="452" y="114" class="s">accounts.py (계정·세션) · registry · notices · views</text>
+  <text x="452" y="134" class="s">api/ ingest·query·storage·admin·accounts·auth·terminal</text>
+  <text x="452" y="150" class="s">core/ engine·owner·sessions·detector·history (GPU)</text>
+  <text x="452" y="166" class="s">storage/ engine·detector·history·views (스토리지)</text>
+  <text x="452" y="182" class="s">terminal/ hub·ssh·target (노드 터미널, asyncssh)</text>
+  <text x="452" y="202" class="s">db/ models·repo</text>
+
+  <path d="M440,104 L296,104" class="dash"/>
+  <text x="368" y="96" class="s" text-anchor="middle">테스트 픽스처 (가짜 수집기)</text>
+
+  <rect x="940" y="56" width="236" height="166" rx="10" class="box"/>
+  <text x="952" y="78" class="b">web/</text>
+  <text x="996" y="78" class="m">React 18 + Vite + TS</text>
+  <text x="952" y="98" class="s">src/pages · src/components</text>
+  <text x="952" y="114" class="s">api.ts · auth.ts · prefs.ts</text>
+  <text x="952" y="134" class="s">TanStack Query 폴링</text>
+  <text x="952" y="150" class="s">marked (메뉴얼) · xterm (터미널)</text>
+  <text x="952" y="170" class="s">public/ 아이콘·manifest</text>
+  <text x="952" y="190" class="s">npm run build → web/dist</text>
+  <path d="M940,140 L792,140" class="arrow"/>
+  <text x="866" y="130" class="s" text-anchor="middle">dist 를 / 에서 내보냄</text>
+  <text x="866" y="158" class="s" text-anchor="middle">(Dockerfile 이 함께 빌드)</text>
+
+  <!-- 2행: 스토리지 에이전트 · common · deploy -->
+  <rect x="24" y="236" width="270" height="130" rx="10" class="box"/>
+  <text x="36" y="258" class="b">agent_storage/</text>
+  <text x="36" y="276" class="m">runboard-storage-agent</text>
+  <text x="36" y="296" class="s">main.py · config.py · reporter.py · workers.py</text>
+  <text x="36" y="312" class="s">collector/ system·volumes·disks·md·zfs</text>
+  <text x="96" y="328" class="s">smart·nets·dirs·fake</text>
+  <text x="36" y="350" class="s">limits.py · systemd/ 유닛</text>
+
+  <rect x="340" y="262" width="320" height="96" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+  <text x="352" y="284" class="b">common/</text>
+  <text x="424" y="284" class="m">runboard-common</text>
+  <text x="352" y="304" class="s">schemas.py — GPU 보고 NodeReport</text>
+  <text x="352" y="320" class="s">storage.py — 스토리지 보고 StorageReport</text>
+  <text x="352" y="340" class="s">에이전트는 보내기 전에, 서버는 받은 뒤에 검증</text>
+  <path d="M200,186 L380,260" class="arrow"/>
+  <path d="M294,310 L338,310" class="arrow"/>
+  <path d="M560,222 L520,260" class="arrow"/>
+
+  <rect x="700" y="262" width="476" height="112" rx="10" class="box"/>
+  <text x="712" y="284" class="b">deploy/</text>
+  <text x="712" y="304" class="s">docker-compose.yml · runboard.example.yaml (서버)</text>
+  <text x="712" y="320" class="s">install-agent.sh · start-agent.sh (GPU 노드)</text>
+  <text x="712" y="336" class="s">start-storage-agent.sh (스토리지 노드) · python-env.sh (설치 공용)</text>
+  <text x="712" y="356" class="s">runboard.yaml 은 여기 두되 git 에 넣지 않는다</text>
+
+  <text x="24" y="402" class="s">루트: README.md(사용자용, 웹 메뉴얼이 그대로 보여 줌) · README_DEV.md(이 문서) · docs/img (그림) · docs/annotations (안내 그림 번호 원본)</text>
+  <text x="24" y="420" class="s">pyproject.toml(ruff·pytest 설정만, 패키지 아님) · requirements-dev.txt(-e common → agent_gpu[dev] → agent_storage[dev] → server[dev]) · settings.ini(DB 접속, git 제외)</text>
+</svg>
