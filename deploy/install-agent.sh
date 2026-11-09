@@ -21,8 +21,10 @@ TOKEN=""
 NODE="$(hostname -s)"
 PREFIX="/opt/runboard"
 PYTHON="python3"
-SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SOURCE="$(cd "$HERE/.." && pwd)"
 START=1
+DRY=0   # python-env.sh 가 본다. 이 스크립트는 언제나 실제로 설치한다
 
 usage() {
   awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"
@@ -42,6 +44,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+die() { echo "중단: $*" >&2; exit 1; }
+
 if [[ -z "$TOKEN" && ! -f /etc/runboard/agent.toml ]]; then
   usage
   exit 2
@@ -50,7 +54,12 @@ if [[ $EUID -ne 0 ]]; then
   echo "root 로 실행하세요 (sudo)." >&2
   exit 1
 fi
-if [[ ! -d "$SOURCE/agent" || ! -d "$SOURCE/common" ]]; then
+# 옛 sparse checkout(agent common deploy)은 git pull 을 해도 agent_gpu 를 받지 않는다. git 은 root 로 부르면
+# 레포 소유자 검사(safe.directory)에 걸리므로 파일만 본다
+if [[ ! -d "$SOURCE/agent_gpu" && -f "$SOURCE/.git/info/sparse-checkout" ]]; then
+  die "sparse checkout 에 agent_gpu 가 없다 (agent 가 agent_gpu 로 바뀌었다). 레포 주인 계정으로 고친 뒤 다시 실행한다: sudo -u $(stat -c %U "$SOURCE") git -C $SOURCE sparse-checkout set agent_gpu common deploy"
+fi
+if [[ ! -d "$SOURCE/agent_gpu" || ! -d "$SOURCE/common" ]]; then
   echo "레포 경로가 아닙니다: $SOURCE (--source 로 지정)" >&2
   exit 1
 fi
@@ -59,71 +68,11 @@ if ! command -v nvidia-smi >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------------- Python
-# 에이전트와 Docker 소켓 중계는 <prefix>/venv 의 Python 으로 돈다. 3.10 이상(common·agent 의 requires-python)이고
-# venv 모듈이 있어야 한다. Debian·Ubuntu 는 venv 가 쓰는 ensurepip 을 python3.X-venv 패키지로 따로 둔다
-MIN_PY=3.10
-APT_UPDATED=0
+# 에이전트와 Docker 소켓 중계는 <prefix>/venv 의 Python 으로 돈다. 확인·설치는 python-env.sh 가 한다
+# shellcheck source=deploy/python-env.sh
+source "$HERE/python-env.sh"
 
-die() { echo "중단: $*" >&2; exit 1; }
-
-# "3.10" 꼴. 없거나 실행이 안 되면 빈 문자열
-py_version() { "$1" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true; }
-py_ok() { "$1" -c "import sys; sys.exit(sys.version_info < (${MIN_PY%.*}, ${MIN_PY#*.}))" 2>/dev/null; }
-has_venv() { "$1" -c 'import venv, ensurepip' 2>/dev/null; }
-
-apt_update_once() {
-  if (( APT_UPDATED )); then return 0; fi
-  APT_UPDATED=1
-  command -v apt-get >/dev/null 2>&1 \
-    || die "apt-get 이 없어 자동 설치를 못 한다 (Ubuntu·Debian 전용). Python $MIN_PY 이상과 venv 모듈을 직접 설치하고 --python 으로 지정한다"
-  echo "      apt-get update"
-  # 죽은 저장소(옛 PPA 등)가 있어도 받은 목록으로 계속한다
-  apt-get update -qq || echo "      경고: apt-get update 가 일부 실패했다. 있는 패키지 목록으로 계속한다"
-}
-# 저장소에서 설치할 수 있는 패키지인가 (시험 실행)
-apt_installable() { apt-get install -s -qq "$1" >/dev/null 2>&1; }
-apt_install() {
-  apt_update_once
-  echo "      apt-get install $*"
-  # 다른 apt 가 잠금을 잡고 있으면(unattended-upgrades 등) 최대 120초 기다린다
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o DPkg::Lock::Timeout=120 "$@"
-}
-
-ensure_python() {
-  echo "[1/5] Python"
-  local v
-  v="$(py_version "$PYTHON")"
-  if [[ -z "$v" ]]; then
-    echo "      $PYTHON 이 없다"
-    # python3·python3.11 같은 이름은 apt 패키지 이름이기도 하다. 경로로 지정했으면 설치할 수 없다
-    if [[ "$PYTHON" == */* ]]; then die "--python $PYTHON 이 없다. 설치한 뒤 다시 실행한다"; fi
-    apt_install "$PYTHON" || die "$PYTHON 을 apt 로 설치하지 못했다. 저장소에 없으면 직접 설치하고 --python 으로 지정한다"
-    v="$(py_version "$PYTHON")"
-    [[ -n "$v" ]] || die "$PYTHON 을 설치했지만 실행되지 않는다"
-  fi
-  if ! py_ok "$PYTHON"; then
-    echo "      $PYTHON 은 $v 라 $MIN_PY 이상이 아니다"
-    [[ "$PYTHON" == "python3" ]] || die "--python 에는 $MIN_PY 이상을 지정한다"
-    local cand found=""
-    apt_update_once
-    for cand in python3.12 python3.11 python3.10; do
-      if apt_installable "$cand"; then found="$cand"; break; fi
-    done
-    [[ -n "$found" ]] || die "apt 저장소에 Python $MIN_PY 이상이 없다 (Ubuntu 20.04 등). deadsnakes PPA 를 추가하고(add-apt-repository ppa:deadsnakes/ppa) 다시 실행하거나, 직접 설치한 Python 을 --python 으로 지정한다"
-    apt_install "$found" "$found-venv" || die "$found 를 apt 로 설치하지 못했다"
-    PYTHON="$found"
-    v="$(py_version "$PYTHON")"
-    if [[ -z "$v" ]] || ! py_ok "$PYTHON"; then die "$PYTHON 을 설치했지만 쓸 수 없다 (${v:-실행되지 않는다})"; fi
-  fi
-  if ! has_venv "$PYTHON"; then
-    echo "      $PYTHON 에 venv 모듈(ensurepip)이 없다"
-    apt_install "python$v-venv" || die "python$v-venv 를 apt 로 설치하지 못했다"
-    has_venv "$PYTHON" || die "python$v-venv 를 설치했지만 $PYTHON 에서 venv 모듈을 쓸 수 없다"
-  fi
-  echo "      $PYTHON $v, venv 모듈 있음"
-}
-
-ensure_python
+ensure_python "[1/5] Python"
 
 echo "[2/5] 계정"
 if ! id -u runboard >/dev/null 2>&1; then
@@ -146,7 +95,7 @@ if [[ ! -x "$PREFIX/venv/bin/python" ]]; then
   "$PYTHON" -m venv "$PREFIX/venv"
 fi
 "$PREFIX/venv/bin/pip" install --quiet --upgrade pip
-"$PREFIX/venv/bin/pip" install --quiet --upgrade "$SOURCE/common" "$SOURCE/agent"
+pip_install "$PREFIX/venv/bin/pip" "$SOURCE/common" "$SOURCE/agent_gpu"
 
 echo "[4/5] 설정: /etc/runboard/agent.toml"
 mkdir -p /etc/runboard
@@ -172,7 +121,7 @@ EOF
 fi
 
 echo "[5/5] systemd"
-install -m 644 "$SOURCE/agent/systemd/runboard-agent.service" /etc/systemd/system/runboard-agent.service
+install -m 644 "$SOURCE/agent_gpu/systemd/runboard-agent.service" /etc/systemd/system/runboard-agent.service
 sed -i "s#/opt/runboard/venv#$PREFIX/venv#g" /etc/systemd/system/runboard-agent.service
 systemctl daemon-reload
 systemctl enable runboard-agent
@@ -186,9 +135,9 @@ sleep 2
 systemctl --no-pager --lines=5 status runboard-agent || true
 echo
 echo "완료. 로그: journalctl -u runboard-agent -f"
-# 다시 실행할 때는 agent.toml 의 server_url 로 보고하므로(--server 는 적용되지 않는다) 처음 설치에만 찍는다
+# 처음 설치에만 찍는다 (다시 실행한 노드는 이미 대시보드에 있다)
 if (( WROTE_CONFIG )); then
-  echo "확인: curl -s $SERVER/api/v1/nodes | grep -o '\"hostname\":\"$NODE\"'"
+  echo "확인: 대시보드(GPU 서버)에서 $NODE 카드를 본다"
 fi
 # 중계도 이 venv 의 코드로 돈다. 유닛을 새로 깔고 다시 시작하는 일은 start-agent.sh 가 한다 (옛 유닛은 멈출 때 오래 걸릴 수 있다)
 if systemctl is-active --quiet runboard-docker-proxy.service; then

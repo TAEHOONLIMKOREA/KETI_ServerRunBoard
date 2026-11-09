@@ -1,5 +1,6 @@
 # 루트는 패키지가 아니다. 도구 설정만 둔다.
-# 패키지: common/ (runboard-common), agent/ (runboard-agent), server/ (runboard-server)
+# 패키지: common/ (runboard-common), agent_gpu/ (runboard-agent), agent_storage/ (runboard-storage-agent),
+#         server/ (runboard-server)
 
 [tool.ruff]
 line-length = 100
@@ -13,8 +14,8 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 ignore = ["RUF001", "RUF002", "RUF003", "E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["runboard_common", "runboard_agent", "runboard_server"]
+known-first-party = ["runboard_common", "runboard_agent", "runboard_storage_agent", "runboard_server"]
 
 [tool.pytest.ini_options]
-testpaths = ["common/tests", "agent/tests", "server/tests"]
+testpaths = ["common/tests", "agent_gpu/tests", "agent_storage/tests", "server/tests"]
 addopts = "--import-mode=importlib -q"

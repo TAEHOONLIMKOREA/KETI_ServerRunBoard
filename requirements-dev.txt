@@ -1,5 +1,6 @@
 # 개발용 설치: .venv/Scripts/pip install -r requirements-dev.txt
-# 세 패키지를 editable 로 설치한다. common 이 먼저여야 한다.
+# 네 패키지를 editable 로 설치한다. common 이 먼저여야 한다.
 -e ./common
--e ./agent[dev]
+-e ./agent_gpu[dev]
+-e ./agent_storage[dev]
 -e ./server[dev]

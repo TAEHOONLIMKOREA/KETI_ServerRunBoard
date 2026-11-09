@@ -1,4 +1,4 @@
-# 빌드 컨텍스트는 레포 루트:  docker build -f agent/Dockerfile -t runboard-agent .
+# 빌드 컨텍스트는 레포 루트:  docker build -f agent_gpu/Dockerfile -t runboard-agent .
 #
 # 실행 (호스트 PID 네임스페이스와 Docker 소켓 조회가 필요하다):
 #   docker run -d --name runboard-agent --restart unless-stopped \
@@ -13,8 +13,8 @@
 FROM python:3.12-slim
 WORKDIR /app
 COPY common/ ./common/
-COPY agent/ ./agent/
-RUN pip install --no-cache-dir ./common ./agent
+COPY agent_gpu/ ./agent_gpu/
+RUN pip install --no-cache-dir ./common ./agent_gpu
 ENV NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=utility,compute \
     PYTHONUNBUFFERED=1 \

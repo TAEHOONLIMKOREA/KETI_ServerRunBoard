@@ -196,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
         return _docker_proxy(args)
     try:
         cfg = load_config(args.config, overrides=_overrides_from_args(args))
-    except (FileNotFoundError, ValueError) as exc:
+    except (OSError, ValueError, TypeError) as exc:  # 없거나 읽을 수 없는 파일, 잘못된 값
         log.error("설정 오류: %s", exc)
         return 2
 

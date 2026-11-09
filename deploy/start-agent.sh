@@ -200,10 +200,10 @@ install_proxy() {
     move=1
     preflight_restart
   fi
-  run install -m 644 "$SOURCE/agent/systemd/$PROXY.socket" "$UNITS/$PROXY.socket"
-  run install -m 644 "$SOURCE/agent/systemd/$PROXY.service" "$UNITS/$PROXY.service"
+  run install -m 644 "$SOURCE/agent_gpu/systemd/$PROXY.socket" "$UNITS/$PROXY.socket"
+  run install -m 644 "$SOURCE/agent_gpu/systemd/$PROXY.service" "$UNITS/$PROXY.service"
   run sed -i "s#/opt/runboard/venv#$PREFIX/venv#g" "$UNITS/$PROXY.service"
-  run install -D -m 644 "$SOURCE/agent/systemd/docker.socket.d/runboard-proxy.conf" "$DROPIN"
+  run install -D -m 644 "$SOURCE/agent_gpu/systemd/docker.socket.d/runboard-proxy.conf" "$DROPIN"
   run systemctl daemon-reload
 
   echo "[3/4] Docker 데몬"
@@ -267,6 +267,12 @@ if (( REMOVE )); then
   fi
   echo "완료. 중계 없이 원래 Docker 소켓을 쓴다"
   exit 0
+fi
+
+# 옛 sparse checkout(agent common deploy)은 git pull 을 해도 agent_gpu 를 받지 않는다. install-agent.sh 도 보지만
+# 여기서 멈춰야 ERR trap 의 되돌리기 안내가 나오지 않는다. git 은 root 로 부르면 소유자 검사에 걸려 파일만 본다
+if [[ ! -d "$SOURCE/agent_gpu" && -f "$SOURCE/.git/info/sparse-checkout" ]]; then
+  die "sparse checkout 에 agent_gpu 가 없다 (agent 가 agent_gpu 로 바뀌었다). 레포 주인 계정으로 고친 뒤 다시 실행한다: sudo -u $(stat -c %U "$SOURCE") git -C $SOURCE sparse-checkout set agent_gpu common deploy"
 fi
 
 echo "[1/4] 에이전트 설치·갱신"

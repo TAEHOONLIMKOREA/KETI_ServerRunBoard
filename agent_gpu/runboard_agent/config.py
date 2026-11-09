@@ -12,10 +12,12 @@ node_id 는 재부팅·호스트명 변경 뒤에도 같은 노드로 인식되�
 
 from __future__ import annotations
 
+import math
 import os
 import socket
 import sys
-from collections.abc import Mapping
+import threading
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -64,12 +66,18 @@ class AgentConfig:
     fake: FakeOptions = field(default_factory=FakeOptions)
 
     def validate(self) -> None:
+        # nan 은 비교가 모두 거짓이라 기다림 없이 돌고, inf 는 Event.wait 에서 OverflowError 다.
+        # 유한해도 TIMEOUT_MAX(Linux 에서 약 292년)를 넘으면 Event.wait·socket 시간 제한에서 같은 오류다
         for name in ("active_interval", "idle_interval", "timeout"):
             value = getattr(self, name)
-            if value <= 0:
-                raise ValueError(f"{name} 은 0 보다 커야 한다: {value}")
-        if self.idle_grace < 0:
-            raise ValueError(f"idle_grace 는 0 이상이어야 한다: {self.idle_grace}")
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} 은 0 보다 큰 유한한 수여야 한다: {value}")
+            if value > threading.TIMEOUT_MAX:
+                raise ValueError(f"{name} 이 너무 크다: {value}")
+        if not math.isfinite(self.idle_grace) or self.idle_grace < 0:
+            raise ValueError(f"idle_grace 는 0 이상의 유한한 수여야 한다: {self.idle_grace}")
+        if self.idle_grace > threading.TIMEOUT_MAX:  # 기다리는 데 쓰지는 않지만 한도는 같다
+            raise ValueError(f"idle_grace 가 너무 크다: {self.idle_grace}")
         if self.idle_interval < self.active_interval:
             raise ValueError(
                 f"idle_interval({self.idle_interval}) 은 "
@@ -83,9 +91,14 @@ class AgentConfig:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> AgentConfig:
         data = _resolve_legacy(data)
-        fake_raw = dict(data.get("fake") or {})
+        fake_raw = data.get("fake")
+        if fake_raw is None:
+            fake_raw = {}
+        elif not isinstance(fake_raw, Mapping):
+            raise ValueError(f"fake 는 [fake] 표여야 한다: {fake_raw!r}")
+        gpu_count = fake_raw.get("gpu_count", FakeOptions.gpu_count)
         fake = FakeOptions(
-            gpu_count=int(fake_raw.get("gpu_count", FakeOptions.gpu_count)),
+            gpu_count=_as_number("fake.gpu_count", gpu_count, int),
             churn=_as_bool(fake_raw.get("churn", FakeOptions.churn)),
             boot_id=fake_raw.get("boot_id"),
         )
@@ -95,7 +108,7 @@ class AgentConfig:
                 kwargs[key] = str(data[key])
         for key in ("active_interval", "idle_interval", "idle_grace", "timeout"):
             if data.get(key) is not None:
-                kwargs[key] = float(data[key])
+                kwargs[key] = _as_number(key, data[key])
         cfg = cls(**kwargs)
         cfg.validate()
         return cfg
@@ -114,6 +127,16 @@ def _as_bool(value: Any) -> bool:
     if isinstance(value, bool):
         return value
     return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _as_number(key: str, value: Any, kind: Callable[[Any], Any] = float) -> Any:
+    """숫자 또는 숫자 문자열(환경변수)을 kind 로 바꾼다. 참·거짓은 받지 않는다 (float(True) 는 1.0 이다)."""
+    if not isinstance(value, bool):
+        try:
+            return kind(value)
+        except (TypeError, ValueError, OverflowError):
+            pass
+    raise ValueError(f"{key} 는 숫자여야 한다: {value!r}")
 
 
 def _deep_merge(base: dict[str, Any], extra: Mapping[str, Any]) -> dict[str, Any]:
