@@ -1,0 +1,26 @@
+[Unit]
+Description=RunBoard storage agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# root 로 돈다: smartctl 은 CAP_SYS_RAWIO·CAP_SYS_ADMIN, du 는 CAP_DAC_READ_SEARCH 가 필요하다.
+# PrivateDevices(디스크 장치를 가린다)·CapabilityBoundingSet·ProtectProc·ProcSubset·MemoryDenyWriteExecute 는
+# smartctl·du 를 막거나 실제 장비에서 시험하지 못해 두지 않는다
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/runboard-storage/venv/bin/runboard-storage-agent run --config /etc/runboard/storage-agent.toml
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
