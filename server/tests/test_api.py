@@ -1,4 +1,4 @@
-"""HTTP 경로 끝에서 끝까지: 인증 → ingest → overview/users/workloads, tick 으로 오프라인 전이."""
+"""HTTP 경로 끝에서 끝까지: 인증 → ingest → overview/users/workloads, tick 으로 오프라인 전이, 빌드된 프론트 서빙."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,13 +14,14 @@ BASE = float((int(T0) // CHURN_PERIOD_S) * CHURN_PERIOD_S)
 
 
 @pytest.fixture
-def app(config, registry):
+def app(config, registry, authorize):
     class Clock:
         now = BASE + 5
 
     application = create_app(config, start_scheduler=False, use_db=False, registry=registry)
     application.state.engine.clock = lambda: Clock.now
     application.state.clock = Clock
+    authorize(application, "admin")  # 조회·관리 API 는 로그인이 필요하다
     return application
 
 
@@ -68,6 +69,28 @@ def test_invalid_report_is_422(client):
         headers={"Authorization": "Bearer dev-token-fake01"},
     )
     assert r.status_code == 422
+
+
+def test_nan_and_infinity_are_422(client, app, fake_report):
+    """JSON 의 NaN·Infinity 는 스키마를 지나지만 받지 않는다 (스토리지 보고와 같다)."""
+    text = fake_report(now=BASE + 5).model_dump_json()
+    headers = {"Authorization": "Bearer dev-token-fake01", "Content-Type": "application/json"}
+    for old, new in (
+        (f'"measured_ts":{BASE + 5}', '"measured_ts":NaN'),
+        ('"power_w":247.2', '"power_w":Infinity'),
+    ):
+        assert old in text
+        r = client.post("/api/v1/report", content=text.replace(old, new), headers=headers)
+        assert (r.status_code, r.json()["detail"]) == (422, "숫자 값에 NaN·Infinity 는 쓸 수 없다")
+    assert client.get("/api/v1/overview").json()["nodes"] == [], "아무것도 받지 않았다"
+
+    report = fake_report(now=BASE + 5)
+    report.node.measured_ts = float("nan")
+    app.state.engine.ingest(report, received_ts=BASE + 6)  # API 를 거치지 않아도
+    node = app.state.engine.state.nodes["fake01"]
+    assert (node.ts, node.clock_skew_flag) == (BASE + 6, True), (
+        "비교가 안 되는 측정 시각은 시계 오차로 보고 수신 시각을 쓴다"
+    )
 
 
 def test_overview_reflects_types_owners_and_axes(client, fake_report):
@@ -128,15 +151,18 @@ def test_users_and_workloads_endpoints(client, fake_report):
 
     detail = client.get(f"/api/v1/users/{UNKNOWN_USER}").json()
     assert [w["name"] for w in detail["workloads"]] == ["stoic_lovelace"]
-    assert client.get("/api/v1/users/nobody").status_code == 404
+    r = client.get("/api/v1/users/nobody")
+    assert (r.status_code, r.json()["detail"]) == (404, "사용자가 없다: nobody")
 
     wls = client.get("/api/v1/workloads", params={"owner": "taehoon", "type": "container"}).json()
     assert [w["name"] for w in wls["workloads"]] == ["seg-train"]
     one = client.get(f"/api/v1/workloads/{wls['workloads'][0]['id']}").json()
     assert one["gpu_indexes"] == [0, 1] and len(one["sessions"]) == 2
-    assert client.get("/api/v1/workloads/nope").status_code == 404
+    r = client.get("/api/v1/workloads/nope")
+    assert (r.status_code, r.json()["detail"]) == (404, "작업이 없다: nope")
     assert client.get("/api/v1/nodes/fake01").json()["gpu_count"] == 8
-    assert client.get("/api/v1/nodes/none").status_code == 404
+    r = client.get("/api/v1/nodes/none")
+    assert (r.status_code, r.json()["detail"]) == (404, "노드가 없다: none"), "웹이 그대로 보인다"
     assert client.get("/api/v1/healthz").json()["nodes"] == 1
 
 
@@ -317,3 +343,25 @@ def test_ignored_commands_do_not_occupy_a_gpu(client):
     assert [w["name"] for w in gpus[1]["workloads"]] == ["train.py"]
     names = [w["name"] for w in client.get("/api/v1/workloads").json()["workloads"]]
     assert names == ["train.py"], "Xorg 는 작업이 되지 않는다"
+
+
+def test_web_dist_serves_files_and_the_app_and_odd_paths_are_404(config, registry, tmp_path):
+    """빌드된 프론트: 있는 파일은 그대로, 나머지 경로는 index.html (화면 라우팅). api/ 는 404.
+
+    파일 이름이 될 수 없는 경로(NUL, 너무 긴 이름)는 500 이 아니라 404 이고 보안 헤더도 붙는다.
+    """
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<p>app</p>")
+    (dist / "robots.txt").write_text("User-agent: *")
+    (tmp_path / "secret.txt").write_text("secret")
+    config.server.web_dist = str(dist)
+    app = create_app(config, start_scheduler=False, use_db=False, registry=registry)
+    with TestClient(app) as c:
+        assert c.get("/").text == c.get("/gpus/fake01").text == "<p>app</p>"
+        assert c.get("/robots.txt").text == "User-agent: *"
+        assert c.get("/..%2fsecret.txt").text == "<p>app</p>", "dist 밖의 파일은 내지 않는다"
+        assert c.get("/api/v1/nope").status_code == 404
+        for path in ("/%00", "/manual%00.html", "/" + "a" * 300):
+            r = c.get(path)
+            assert (r.status_code, r.headers["x-frame-options"]) == (404, "DENY"), path

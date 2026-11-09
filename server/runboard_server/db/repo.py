@@ -6,6 +6,7 @@ PostgreSQL 전용이다. 접속 정보는 settings.ini 에 있고, 테스트는 
 from __future__ import annotations
 
 import dataclasses
+import ipaddress
 import logging
 import math
 from collections import defaultdict
@@ -13,17 +14,21 @@ from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import create_engine, delete, exists, func, inspect, select, text
+from sqlalchemy import case, create_engine, delete, exists, func, inspect, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DataError, DBAPIError, IntegrityError, StatementError
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import sessionmaker
 
 from runboard_common.schemas import GpuReport, NodeInfo
+from runboard_common.storage import StorageNodeInfo, StorageReport
+from runboard_server.accounts import Account, AccountSession, Credentials
 from runboard_server.core.history import BUCKET_S, Point, Sample, aggregate, bucket_start
 from runboard_server.core.sessions import Session, Workload
 from runboard_server.core.state import GpuState, NodeState, free_name
 from runboard_server.db.models import (
+    AccountRow,
+    AuthSessionRow,
     Base,
     GpuRow,
     GpuSample5mRow,
@@ -32,6 +37,10 @@ from runboard_server.db.models import (
     NoticeRow,
     ServiceRow,
     SessionRow,
+    SshTargetRow,
+    StorageCapacitySampleRow,
+    StorageIoSampleRow,
+    StorageNodeRow,
     UserRow,
     WorkloadRow,
 )
@@ -44,6 +53,10 @@ from runboard_server.registry import (
     UserEntry,
     UserFields,
 )
+from runboard_server.storage.detector import RATES
+from runboard_server.storage.history import CapacitySample, IoSample
+from runboard_server.storage.state import StorageNodeState
+from runboard_server.terminal.target import SshTarget
 
 log = logging.getLogger(__name__)
 
@@ -90,6 +103,64 @@ def _row_fault(exc: Exception) -> bool:
     if isinstance(exc, StatementError):  # 바인드 값 처리에서 난 예외를 SQLAlchemy 가 감싼 것
         exc = exc.orig
     return isinstance(exc, (ValueError, TypeError))
+
+
+def _text(value: str | None) -> str | None:
+    """에이전트가 보낸 글자에서 NUL 을 뺀다. PostgreSQL 글자 열은 NUL 을 받지 않는다 (JSON 열은 받는다)."""
+    return value.replace("\x00", "") if value else value
+
+
+def _ip(value: str | None) -> str | None:
+    """IP 주소로 읽히는 값만. 이름(호스트명)이나 다른 글자는 None."""
+    if not value:
+        return None
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return None
+    return value
+
+
+def _storage_report(row: StorageNodeRow) -> StorageReport | None:
+    """storage_nodes 행의 마지막 보고. 없거나 지금 스키마로 읽을 수 없으면 경고를 남기고 행의 열(호스트명·IP·
+    부팅 ID·에이전트 버전)만으로 빈 보고를 만들어 화면 이름·순번을 지킨다. 그것도 안 되면 None (행을 건너뛴다).
+    """
+    if row.last_report is not None:
+        try:
+            return StorageReport.model_validate(row.last_report)
+        except ValidationError as exc:
+            log.warning("storage_nodes 행 %s 의 마지막 보고를 읽을 수 없다: %s", row.key, exc)
+    hostname = row.hostname or row.key
+    try:
+        return StorageReport(
+            node=StorageNodeInfo(
+                name=hostname,
+                node_id=None if row.key == hostname else row.key,
+                ip=row.ip,
+                boot_id=row.boot_id or "unknown",
+                agent_version=row.agent_version or "?",
+                measured_ts=row.last_measured_ts,
+            )
+        )
+    except ValidationError as exc:
+        log.warning("storage_nodes 행을 건너뛴다 (값이 올바르지 않다): %s", exc)
+        return None
+
+
+def _ssh_target(row: SshTargetRow) -> SshTarget:
+    return SshTarget(
+        kind=row.kind,
+        key=row.key,
+        host=row.host,
+        port=row.port,
+        host_key=row.host_key,
+        fingerprint=row.fingerprint,
+        key_seen_ts=row.key_seen_ts,
+    )
+
+
+def _delete_ssh_target(kind: str, key: str):
+    return delete(SshTargetRow).where(SshTargetRow.kind == kind, SshTargetRow.key == key)
 
 
 def _entries(model: type[BaseModel], rows: Iterable) -> list:
@@ -452,10 +523,427 @@ class Repository:
                 row.display_name = display_name
 
     def delete_node(self, key: str) -> None:
-        """nodes·gpus 행만 지운다. 작업·세션·샘플은 이력이라 남긴다."""
+        """nodes·gpus 행과 터미널 접속 정보(ssh_targets)를 지운다. 작업·세션·샘플은 이력이라 남긴다.
+
+        같은 식별자로 다시 등록되는 노드가 옛 주소·호스트 키를 이어받지 않게 한 트랜잭션에서 지운다.
+        """
         with self._sessions.begin() as db:
             db.execute(delete(GpuRow).where(GpuRow.node_name == key))
             db.execute(delete(NodeRow).where(NodeRow.name == key))
+            db.execute(_delete_ssh_target("gpu", key))
+
+    # ------------------------------------------------------------------ 스토리지 노드 (storage/)
+
+    def upsert_storage_node(self, node: StorageNodeState) -> None:
+        """노드 행과 마지막 보고 전체(last_report)를 쓴다."""
+        info = node.report.node
+        with self._sessions.begin() as db:
+            row = db.get(StorageNodeRow, node.key) or StorageNodeRow(
+                key=node.key, first_seen=node.first_seen
+            )
+            row.hostname = info.name
+            row.display_name = node.display_name
+            row.seq = node.seq
+            row.ip = _ip(info.ip)
+            row.boot_id = _text(info.boot_id)
+            row.agent_version = _text(info.agent_version)
+            row.last_received_ts = node.received_ts
+            row.last_measured_ts = node.measured_ts
+            row.clock_skew_s = node.clock_skew_s
+            row.conn_status = node.conn_status
+            row.last_report = node.report.model_dump(mode="json")
+            db.add(row)
+
+    def update_storage_node_status(self, key: str, status: str) -> None:
+        with self._sessions.begin() as db:
+            row = db.get(StorageNodeRow, key)
+            if row is not None:
+                row.conn_status = status
+
+    def load_storage_nodes(self) -> list[StorageNodeState]:
+        """재시작 복원용: 알려진 스토리지 노드 전부. 마지막 보고로 값을 채우고 연결 상태는 끊김으로 둔다."""
+        out: list[StorageNodeState] = []
+        with self._sessions() as db:
+            rows = db.scalars(select(StorageNodeRow).order_by(StorageNodeRow.first_seen)).all()
+        for row in rows:
+            report = _storage_report(row)
+            if report is None:
+                continue
+            out.append(
+                StorageNodeState(
+                    key=row.key,
+                    report=report,
+                    first_seen=row.first_seen,
+                    received_ts=row.last_received_ts,
+                    measured_ts=row.last_measured_ts,
+                    clock_skew_s=row.clock_skew_s or 0.0,
+                    conn_status="offline",
+                    display_name=row.display_name,
+                    seq=row.seq,
+                )
+            )
+        out.sort(key=lambda n: (n.seq or 0, n.key))
+        return out
+
+    def rename_storage_node(self, key: str, display_name: str) -> None:
+        """DB 가 받지 않는 이름이면 Invalid. 엔진은 이것이 성공한 뒤에 메모리 이름을 바꾼다."""
+        with self._writing() as db:
+            row = db.get(StorageNodeRow, key)
+            if row is not None:
+                row.display_name = display_name
+
+    def delete_storage_node(self, key: str) -> None:
+        """노드 행과 터미널 접속 정보(ssh_targets)를 한 트랜잭션에서 지운다. 5분 버킷은 이력이라 보존 기간까지 남긴다."""
+        with self._sessions.begin() as db:
+            db.execute(delete(StorageNodeRow).where(StorageNodeRow.key == key))
+            db.execute(_delete_ssh_target("storage", key))
+
+    def write_storage_bucket(
+        self,
+        node: str,
+        bucket_ts: int,
+        capacity: dict[str, tuple[int, int]],
+        rates: dict[str, float | None],
+        samples: int,
+    ) -> None:
+        """스토리지 노드의 5분 버킷 하나 (용량 행마다 used·free, 노드 속도 평균). 있으면 덮어쓴다.
+
+        값 탓인 실패(_row_fault: BIGINT 를 넘는 바이트 수, NUL 이 든 마운트 등)는 다시 해도 같으므로 경고만
+        남기고 버린다. 그래야 엔진이 버킷을 비우고 다음 버킷으로 넘어간다. 나머지 실패(연결 끊김 등)는 올린다.
+        """
+        cap_rows = [
+            {
+                "node": node,
+                "bucket_ts": bucket_ts,
+                "cap_id": cap_id,
+                "used_bytes": u,
+                "free_bytes": f,
+            }
+            for cap_id, (u, f) in capacity.items()
+        ]
+        io_row = {"node": node, "bucket_ts": bucket_ts, **rates, "samples": samples}
+        cap_stmt = pg_insert(StorageCapacitySampleRow)
+        cap_stmt = cap_stmt.on_conflict_do_update(
+            index_elements=["node", "bucket_ts", "cap_id"],
+            set_={f: cap_stmt.excluded[f] for f in ("used_bytes", "free_bytes")},
+        )
+        io_stmt = pg_insert(StorageIoSampleRow)
+        io_stmt = io_stmt.on_conflict_do_update(
+            index_elements=["node", "bucket_ts"],
+            set_={f: io_stmt.excluded[f] for f in (*RATES, "samples")},
+        )
+        try:
+            with self.engine.begin() as conn:
+                if cap_rows:
+                    conn.execute(cap_stmt, cap_rows)
+                conn.execute(io_stmt, [io_row])
+        except Exception as exc:
+            if not _row_fault(exc):
+                raise
+            log.warning(
+                "스토리지 노드 %s 의 5분 버킷(%d)을 쓰지 못해 버린다: %s",
+                node,
+                bucket_ts,
+                getattr(exc, "orig", None) or exc,
+            )
+
+    def storage_samples(
+        self, node: str, start: float, end: float
+    ) -> tuple[list[CapacitySample], list[IoSample]]:
+        """노드의 5분 버킷 중 bucket_ts 가 [start, end) 인 것. 용량은 id·시각 순, 속도는 시각 순."""
+        cap = StorageCapacitySampleRow
+        io = StorageIoSampleRow
+        cap_query = (
+            select(cap.cap_id, cap.bucket_ts, cap.used_bytes, cap.free_bytes)
+            .where(
+                cap.node == node,
+                cap.bucket_ts >= _bucket_bound(start),
+                cap.bucket_ts < _bucket_bound(end),
+            )
+            .order_by(cap.cap_id, cap.bucket_ts)
+        )
+        io_query = (
+            select(io.bucket_ts, *(getattr(io, f) for f in RATES), io.samples)
+            .where(
+                io.node == node,
+                io.bucket_ts >= _bucket_bound(start),
+                io.bucket_ts < _bucket_bound(end),
+            )
+            .order_by(io.bucket_ts)
+        )
+        with self.engine.connect() as conn:
+            capacity = [CapacitySample(*row) for row in conn.execute(cap_query)]
+            rates = [IoSample(*row) for row in conn.execute(io_query)]
+        return capacity, rates
+
+    # ------------------------------------------------------------------ 터미널 접속 정보 (terminal/)
+
+    def ssh_targets(self) -> dict[tuple[str, str], SshTarget]:
+        """(종류, 식별자) → 터미널 접속 정보. 관리용 노드 목록이 한 번에 읽는다."""
+        with self._sessions() as db:
+            return {(r.kind, r.key): _ssh_target(r) for r in db.scalars(select(SshTargetRow))}
+
+    def ssh_target(self, kind: str, key: str) -> SshTarget | None:
+        with self._sessions() as db:
+            row = db.get(SshTargetRow, (kind, key))
+            return None if row is None else _ssh_target(row)
+
+    def set_ssh_address(self, kind: str, key: str, host: str | None, port: int | None) -> SshTarget:
+        """관리자 주소·포트를 바꾼다 (None 이면 보고된 IP·22). 등록한 호스트 키는 그대로 둔다.
+
+        남는 값이 없는 행은 지운다.
+        """
+        with self._writing() as db:
+            row = db.get(SshTargetRow, (kind, key))
+            if host is None and port is None and (row is None or row.host_key is None):
+                if row is not None:
+                    db.delete(row)
+                return SshTarget(kind=kind, key=key)
+            if row is None:
+                row = SshTargetRow(kind=kind, key=key)
+                db.add(row)
+            row.host = host
+            row.port = port
+            return _ssh_target(row)
+
+    def pin_host_key(
+        self, kind: str, key: str, host_key: str, fingerprint: str, seen_ts: float
+    ) -> SshTarget:
+        """호스트 키를 등록한다 (있으면 바꾼다). 주소·포트는 그대로 둔다."""
+        with self._writing() as db:
+            row = db.get(SshTargetRow, (kind, key))
+            if row is None:
+                row = SshTargetRow(kind=kind, key=key)
+                db.add(row)
+            row.host_key = host_key
+            row.fingerprint = fingerprint
+            row.key_seen_ts = seen_ts
+            return _ssh_target(row)
+
+    def unpin_host_key(self, kind: str, key: str) -> SshTarget:
+        """등록한 호스트 키를 지운다. 주소·포트도 없으면 행을 지운다."""
+        with self._writing() as db:
+            row = db.get(SshTargetRow, (kind, key))
+            if row is None:
+                return SshTarget(kind=kind, key=key)
+            if row.host is None and row.port is None:
+                db.delete(row)
+                return SshTarget(kind=kind, key=key)
+            row.host_key = None
+            row.fingerprint = None
+            row.key_seen_ts = None
+            return _ssh_target(row)
+
+    # ------------------------------------------------------------------ 계정 (accounts.py)
+
+    def create_account(
+        self,
+        *,
+        login_id: str,
+        password_hash: str,
+        name: str,
+        affiliation: str,
+        email: str | None,
+        role: str,
+        created_ts: float,
+        approved_ts: float | None,
+        approved_by: str | None,
+    ) -> Account:
+        """계정 하나를 만든다. 아이디가 겹치면 Conflict (평문 그대로)."""
+        try:
+            with self._sessions.begin() as db:
+                row = AccountRow(
+                    login_id=login_id,
+                    password_hash=password_hash,
+                    name=name,
+                    affiliation=affiliation,
+                    email=email,
+                    role=role,
+                    created_ts=created_ts,
+                    approved_ts=approved_ts,
+                    approved_by=approved_by,
+                    last_login_ts=None,
+                )
+                db.add(row)
+                db.flush()
+                account = Account.from_row(row)
+        except IntegrityError:
+            raise Conflict(f"이미 쓰는 아이디다: {login_id}") from None
+        return account
+
+    def credentials_by_login_id(self, login_id: str) -> Credentials | None:
+        with self._sessions() as db:
+            row = db.scalar(select(AccountRow).where(AccountRow.login_id == login_id))
+            return None if row is None else Credentials(row.id, row.login_id, row.password_hash)
+
+    def credentials_by_id(self, account_id: int) -> Credentials | None:
+        with self._sessions() as db:
+            row = db.get(AccountRow, account_id)
+            return None if row is None else Credentials(row.id, row.login_id, row.password_hash)
+
+    def account_by_id(self, account_id: int) -> Account | None:
+        with self._sessions() as db:
+            row = db.get(AccountRow, account_id)
+            return None if row is None else Account.from_row(row)
+
+    def account_by_login_id(self, login_id: str) -> Account | None:
+        with self._sessions() as db:
+            row = db.scalar(select(AccountRow).where(AccountRow.login_id == login_id))
+            return None if row is None else Account.from_row(row)
+
+    def list_accounts(self) -> list[Account]:
+        """대기자가 먼저, 그다음 가입 순."""
+        order = case((AccountRow.role == "pending", 0), else_=1)
+        with self._sessions() as db:
+            rows = db.scalars(
+                select(AccountRow).order_by(order, AccountRow.created_ts, AccountRow.id)
+            ).all()
+            return [Account.from_row(r) for r in rows]
+
+    def count_pending(self) -> int:
+        with self._sessions() as db:
+            return (
+                db.scalar(
+                    select(func.count()).select_from(AccountRow).where(AccountRow.role == "pending")
+                )
+                or 0
+            )
+
+    def set_password(self, account_id: int, password_hash: str) -> bool:
+        with self._writing() as db:
+            row = db.get(AccountRow, account_id)
+            if row is None:
+                return False
+            row.password_hash = password_hash
+            return True
+
+    @staticmethod
+    def _admin_count(db: OrmSession) -> int:
+        return (
+            db.scalar(
+                select(func.count()).select_from(AccountRow).where(AccountRow.role == "admin")
+            )
+            or 0
+        )
+
+    def patch_account(
+        self, account_id: int, changes: dict, *, now: float, actor_login: str | None
+    ) -> Account | None:
+        """있는 필드만 바꾼다. 역할 변경은 관리자 행을 먼저 잠그고 마지막 관리자를 못 내리게 한다.
+
+        대기자 → 이용자·관리자는 승인 시각·승인자를, → 대기자는 그 둘을 비운다. 없는 계정이면 None.
+        """
+        with self._writing() as db:
+            if "role" in changes:
+                db.execute(
+                    select(AccountRow.id).where(AccountRow.role == "admin").with_for_update()
+                )
+            row = db.get(AccountRow, account_id)
+            if row is None:
+                return None
+            if "role" in changes:
+                new_role = changes["role"]
+                if row.role == "admin" and new_role != "admin" and self._admin_count(db) <= 1:
+                    raise Conflict("관리자가 한 명은 있어야 한다")
+                if new_role != "pending" and row.role == "pending":
+                    row.approved_ts = now
+                    row.approved_by = actor_login
+                elif new_role == "pending":
+                    row.approved_ts = None
+                    row.approved_by = None
+                row.role = new_role
+            if "name" in changes:
+                row.name = changes["name"]
+            if "affiliation" in changes:
+                row.affiliation = changes["affiliation"]
+            if "email" in changes:
+                row.email = changes["email"]
+            return Account.from_row(row)
+
+    def delete_account(self, account_id: int) -> bool:
+        """관리자 행을 먼저 잠그고 마지막 관리자는 못 지우게 한다. 세션은 외래 키로 함께 지워진다."""
+        with self._writing() as db:
+            db.execute(select(AccountRow.id).where(AccountRow.role == "admin").with_for_update())
+            row = db.get(AccountRow, account_id)
+            if row is None:
+                return False
+            if row.role == "admin" and self._admin_count(db) <= 1:
+                raise Conflict("관리자가 한 명은 있어야 한다")
+            db.delete(row)
+            return True
+
+    # ------------------------------------------------------------------ 세션 (accounts.py)
+
+    def create_session(
+        self,
+        *,
+        token_hash: str,
+        account_id: int,
+        now: float,
+        expires_ts: float,
+        ip: str | None,
+        user_agent: str | None,
+        cap: int,
+    ) -> None:
+        """세션을 만들고 last_login_ts 를 갱신한다. 계정당 cap 개를 넘으면 오래된 것부터 지운다."""
+        with self._sessions.begin() as db:
+            db.add(
+                AuthSessionRow(
+                    token_hash=token_hash,
+                    account_id=account_id,
+                    created_ts=now,
+                    last_seen_ts=now,
+                    expires_ts=expires_ts,
+                    ip=ip[:64] if ip else None,
+                    user_agent=user_agent,
+                )
+            )
+            acc = db.get(AccountRow, account_id)
+            if acc is not None:
+                acc.last_login_ts = now
+            extra = db.scalars(
+                select(AuthSessionRow.token_hash)
+                .where(AuthSessionRow.account_id == account_id)
+                .order_by(AuthSessionRow.created_ts.desc(), AuthSessionRow.token_hash)
+                .offset(cap)
+            ).all()
+            if extra:
+                db.execute(delete(AuthSessionRow).where(AuthSessionRow.token_hash.in_(extra)))
+
+    def session_lookup(self, token_hash: str) -> AccountSession | None:
+        with self._sessions() as db:
+            srow = db.get(AuthSessionRow, token_hash)
+            if srow is None:
+                return None
+            acc = db.get(AccountRow, srow.account_id)
+            if acc is None:
+                return None
+            return AccountSession(
+                account=Account.from_row(acc),
+                created_ts=srow.created_ts,
+                last_seen_ts=srow.last_seen_ts,
+                expires_ts=srow.expires_ts,
+            )
+
+    def touch_session(self, token_hash: str, last_seen_ts: float, expires_ts: float) -> None:
+        with self._sessions.begin() as db:
+            srow = db.get(AuthSessionRow, token_hash)
+            if srow is not None:
+                srow.last_seen_ts = last_seen_ts
+                srow.expires_ts = expires_ts
+
+    def delete_session(self, token_hash: str) -> int:
+        with self._sessions.begin() as db:
+            return db.execute(
+                delete(AuthSessionRow).where(AuthSessionRow.token_hash == token_hash)
+            ).rowcount
+
+    def delete_account_sessions(self, account_id: int, keep_token_hash: str | None = None) -> None:
+        stmt = delete(AuthSessionRow).where(AuthSessionRow.account_id == account_id)
+        if keep_token_hash is not None:
+            stmt = stmt.where(AuthSessionRow.token_hash != keep_token_hash)
+        with self._sessions.begin() as db:
+            db.execute(stmt)
 
     # ------------------------------------------------------------------ 이력: 5분 집계·보존 정리
 
@@ -501,11 +989,15 @@ class Repository:
             first = conn.scalar(select(func.min(GpuSampleRow.ts)))
         return None if first is None else bucket_start(first)
 
-    def purge(self, raw_before: float, agg_before: float, sessions_before: float) -> dict[str, int]:
+    def purge(
+        self, raw_before: float, agg_before: float, sessions_before: float, *, now: float
+    ) -> dict[str, int]:
         """보존 기간이 지난 행을 지우고 표별로 지운 수를 돌려준다. 노드·GPU 행은 지우지 않는다.
 
         원본 샘플은 ts, 5분 집계는 bucket_ts 로 본다. 세션은 끝난 것 중 end_ts 가 기한 전인 것만,
         작업은 끝났고 end_ts 가 기한 전이며 남은 세션이 없는 것만 지운다 (세션이 작업을 참조한다).
+        스토리지 5분 버킷은 GPU 5분 집계와 같은 기한(agg_days)이다.
+        로그인 세션(auth_sessions)은 만료 시각이 now 보다 전인 것을 지운다.
         """
         statements = {
             "gpu_samples": delete(GpuSampleRow).where(GpuSampleRow.ts < raw_before),
@@ -520,6 +1012,13 @@ class Repository:
                 WorkloadRow.end_ts < sessions_before,
                 ~exists().where(SessionRow.workload_id == WorkloadRow.id),
             ),
+            "storage_capacity_samples": delete(StorageCapacitySampleRow).where(
+                StorageCapacitySampleRow.bucket_ts < _bucket_bound(agg_before)
+            ),
+            "storage_io_samples": delete(StorageIoSampleRow).where(
+                StorageIoSampleRow.bucket_ts < _bucket_bound(agg_before)
+            ),
+            "auth_sessions": delete(AuthSessionRow).where(AuthSessionRow.expires_ts < now),
         }
         with self.engine.begin() as conn:
             return {table: conn.execute(stmt).rowcount for table, stmt in statements.items()}

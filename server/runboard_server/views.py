@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from runboard_common.schemas import ReportError
@@ -82,9 +84,15 @@ class NodeOut(BaseModel):
 
 
 class NodeBrief(BaseModel):
-    """관리용 노드 목록 한 줄 (GET /api/v1/admin/nodes, runboard-server nodes list). GPU 는 수만 센다."""
+    """관리용 노드 목록 한 줄 (GET /api/v1/admin/nodes, runboard-server nodes list). GPU 는 수만 센다.
 
-    key: str = Field(description="노드 식별자. 관리 API 경로에 쓴다")
+    ssh_* 는 터미널 접속 정보(ssh_targets)다. 엔진은 비워 두고 관리 API 가 DB 에서 채운다 (DB 없이 돌면 null).
+    """
+
+    kind: Literal["gpu", "storage"] = Field(
+        default="gpu", description="gpu(GPU 서버) | storage(스토리지 노드). 스토리지는 gpu_count 0"
+    )
+    key: str = Field(description="노드 식별자. 관리 API 경로에 쓴다 (종류가 다르면 겹칠 수 있다)")
     display_name: str
     hostname: str
     node_id: str | None
@@ -94,6 +102,13 @@ class NodeBrief(BaseModel):
     conn_status: str
     last_received_ts: float
     age_s: float = Field(description="마지막 보고 뒤 지난 초 (서버 시계)")
+    ssh_host: str | None = Field(
+        default=None, description="관리자가 정한 SSH 주소. null 이면 보고된 IP"
+    )
+    ssh_port: int | None = Field(default=None, description="관리자가 정한 SSH 포트. null 이면 22")
+    ssh_fingerprint: str | None = Field(
+        default=None, description="등록한 호스트 키 지문 (SHA256:…). null 이면 등록 전"
+    )
 
 
 class Summary(BaseModel):

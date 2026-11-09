@@ -190,6 +190,88 @@ class SessionRow(Base):
     util_samples: Mapped[int] = mapped_column(Integer, default=0)
 
 
+# ---------------------------------------------------------------------- 스토리지 노드 (storage/)
+
+
+class StorageNodeRow(Base):
+    """스토리지 노드. last_report 에 마지막 보고 전체(StorageReport JSON)를 두어 재시작 뒤에도 마지막 값을 보인다.
+
+    식별자 말고는 에이전트가 보낸 글자라 Clipped 다. ip 는 IP 주소로 읽히는 값만 둔다 (아니면 NULL).
+    """
+
+    __tablename__ = "storage_nodes"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)  # 에이전트 node_id, 없으면 이름
+    hostname: Mapped[str | None] = mapped_column(Clipped(64))
+    display_name: Mapped[str | None] = mapped_column(Clipped(64))  # 화면 이름. 처음 보면 Storage_n
+    seq: Mapped[int | None] = mapped_column(Integer)  # 처음 본 순서 (스토리지끼리)
+    ip: Mapped[str | None] = mapped_column(Clipped(64))
+    boot_id: Mapped[str | None] = mapped_column(Clipped(64))
+    agent_version: Mapped[str | None] = mapped_column(Clipped(32))
+    first_seen: Mapped[float] = mapped_column(Float)
+    last_received_ts: Mapped[float] = mapped_column(Float)
+    last_measured_ts: Mapped[float] = mapped_column(Float)
+    clock_skew_s: Mapped[float] = mapped_column(Float, default=0.0)
+    conn_status: Mapped[str] = mapped_column(Clipped(16), default="online")
+    last_report: Mapped[dict | None] = mapped_column(JSON)  # StorageReport.model_dump(mode="json")
+
+
+class StorageCapacitySampleRow(Base):
+    """용량 행(볼륨 하나나 ZFS 풀 하나)의 5분 버킷. 버킷 안 마지막 보고의 값이다 (엔진이 버킷을 닫을 때 쓴다).
+
+    cap_id 는 볼륨이면 마운트 위치, ZFS 풀이면 'zfs:<풀>' 이다.
+    """
+
+    __tablename__ = "storage_capacity_samples"
+    # 보존 정리는 노드 구분 없이 bucket_ts 로 지운다
+    __table_args__ = (Index("ix_storage_capacity_samples_bucket", "bucket_ts"),)
+
+    node: Mapped[str] = mapped_column(String(64), primary_key=True)
+    bucket_ts: Mapped[int] = mapped_column(BigInteger, primary_key=True)  # 300 의 배수
+    cap_id: Mapped[str] = mapped_column(String(260), primary_key=True)
+    used_bytes: Mapped[int] = mapped_column(BigInteger)
+    free_bytes: Mapped[int] = mapped_column(BigInteger)
+
+
+class StorageIoSampleRow(Base):
+    """노드 전체 속도(디스크 읽기·쓰기 합, NIC 수신·송신 합)의 5분 버킷. 값은 버킷 안 보고들의 평균이다.
+
+    지표마다 null 인 보고는 빼고 평균한다. samples 는 버킷의 보고 수로, 1시간으로 묶을 때 가중치다.
+    """
+
+    __tablename__ = "storage_io_samples"
+    __table_args__ = (Index("ix_storage_io_samples_bucket", "bucket_ts"),)
+
+    node: Mapped[str] = mapped_column(String(64), primary_key=True)
+    bucket_ts: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    read_bps: Mapped[float | None] = mapped_column(Float)
+    write_bps: Mapped[float | None] = mapped_column(Float)
+    rx_bps: Mapped[float | None] = mapped_column(Float)
+    tx_bps: Mapped[float | None] = mapped_column(Float)
+    samples: Mapped[int] = mapped_column(Integer)
+
+
+# ---------------------------------------------------------------------- 노드 터미널 (terminal/)
+
+
+class SshTargetRow(Base):
+    """노드 터미널의 SSH 접속 정보. 관리자가 정한 주소·포트와 관리자가 등록한 호스트 키.
+
+    호스트 키는 노드(종류·식별자)에 붙는다. 보고된 IP 나 관리자 주소가 바뀌어도 그대로라 다른 키를 내는 서버는
+    거부된다. 노드를 지우면 이 행도 지운다.
+    """
+
+    __tablename__ = "ssh_targets"
+
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # gpu | storage
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)  # 노드 식별자
+    host: Mapped[str | None] = mapped_column(String(255))  # 관리자 주소. NULL 이면 보고된 IP
+    port: Mapped[int | None] = mapped_column(Integer)  # NULL 이면 22
+    host_key: Mapped[str | None] = mapped_column(Text)  # 등록한 OpenSSH 공개 키 한 줄
+    fingerprint: Mapped[str | None] = mapped_column(String(100))  # SHA256:…
+    key_seen_ts: Mapped[float | None] = mapped_column(Float)  # 키를 등록한 시각
+
+
 # ---------------------------------------------------------------------- 등록 정보 (registry.py)
 
 
@@ -233,3 +315,42 @@ class NoticeRow(Base):
     level: Mapped[str] = mapped_column(String(16))  # info | warning
     until: Mapped[float | None] = mapped_column(Float)  # NULL 이면 지울 때까지 보인다
     created_ts: Mapped[float] = mapped_column(Float)
+
+
+# ---------------------------------------------------------------------- 계정·세션 (accounts.py)
+
+
+class AccountRow(Base):
+    """로그인 계정. 역할 pending(대기자)·user(이용자)·admin(관리자). 비밀번호는 scrypt 해시만 둔다."""
+
+    __tablename__ = "accounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    login_id: Mapped[str] = mapped_column(String(32), unique=True)  # 영문 소문자·숫자
+    password_hash: Mapped[str] = mapped_column(String(255))
+    name: Mapped[str] = mapped_column(String(64))
+    affiliation: Mapped[str] = mapped_column(String(100))  # 소속
+    email: Mapped[str | None] = mapped_column(String(128))
+    role: Mapped[str] = mapped_column(String(16))  # pending | user | admin
+    created_ts: Mapped[float] = mapped_column(Float)
+    approved_ts: Mapped[float | None] = mapped_column(Float)  # user·admin 로 올린 시각
+    approved_by: Mapped[str | None] = mapped_column(String(32))  # 올린 관리자의 login_id
+    last_login_ts: Mapped[float | None] = mapped_column(Float)
+
+
+class AuthSessionRow(Base):
+    """로그인 세션. 토큰 원문은 두지 않고 sha256 hex 만 둔다. 계정이 지워지면 함께 지워진다."""
+
+    __tablename__ = "auth_sessions"
+    __table_args__ = (
+        Index("ix_auth_sessions_account", "account_id"),
+        Index("ix_auth_sessions_expires", "expires_ts"),
+    )
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256 hex
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
+    created_ts: Mapped[float] = mapped_column(Float)
+    last_seen_ts: Mapped[float] = mapped_column(Float)
+    expires_ts: Mapped[float] = mapped_column(Float)
+    ip: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(Clipped(200))

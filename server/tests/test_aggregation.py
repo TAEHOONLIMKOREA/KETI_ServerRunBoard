@@ -12,6 +12,8 @@ from runboard_server.db.models import (
     GpuSampleRow,
     NodeRow,
     SessionRow,
+    StorageCapacitySampleRow,
+    StorageIoSampleRow,
     WorkloadRow,
 )
 from runboard_server.db.repo import Repository
@@ -182,6 +184,13 @@ def test_purge_deletes_rows_past_retention(repo):
             GpuSample5mRow(gpu_uuid=GPU, bucket_ts=b, samples=1)
             for b in (H0 + 309 * DAY_S, H0 + 311 * DAY_S)  # 91일 전, 89일 전
         )
+        for b in (H0 + 309 * DAY_S, H0 + 311 * DAY_S):  # 스토리지 5분 버킷도 같은 기한
+            db.add(
+                StorageCapacitySampleRow(
+                    node="nas01", bucket_ts=b, cap_id="/", used_bytes=1, free_bytes=1
+                )
+            )
+            db.add(StorageIoSampleRow(node="nas01", bucket_ts=b, samples=1))
         db.add_all(
             [
                 _workload("gone", "ended", old),
@@ -202,12 +211,27 @@ def test_purge_deletes_rows_past_retention(repo):
         db.commit()
 
     deleted = repo.purge(
-        raw_before=now - 7 * DAY_S, agg_before=now - 90 * DAY_S, sessions_before=now - 365 * DAY_S
+        raw_before=now - 7 * DAY_S,
+        agg_before=now - 90 * DAY_S,
+        sessions_before=now - 365 * DAY_S,
+        now=now,
     )
-    assert deleted == {"gpu_samples": 1, "gpu_samples_5m": 1, "gpu_sessions": 1, "workloads": 1}
+    assert deleted == {
+        "gpu_samples": 1,
+        "gpu_samples_5m": 1,
+        "gpu_sessions": 1,
+        "workloads": 1,
+        "storage_capacity_samples": 1,
+        "storage_io_samples": 1,
+        "auth_sessions": 0,
+    }
     with repo.orm() as db:
         assert [r.ts for r in db.query(GpuSampleRow).all()] == [now - 3600], "8일 전 샘플만 지운다"
         assert [r.bucket_ts for r in db.query(GpuSample5mRow).all()] == [H0 + 311 * DAY_S]
+        for model in (StorageCapacitySampleRow, StorageIoSampleRow):
+            assert [r.bucket_ts for r in db.query(model).all()] == [H0 + 311 * DAY_S], (
+                "스토리지 버킷도 agg_days(90일)가 지난 것만"
+            )
         assert {r.id for r in db.query(SessionRow).all()} == {
             "s-recent-of-old",
             "s-recent",

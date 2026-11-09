@@ -12,13 +12,14 @@ LATER = 4_000_000_000.0  # 2096. 실제 시계로 도는 새 앱에서도 아직
 
 
 @pytest.fixture
-def app(config, repo):
+def app(config, repo, authorize):
     class Clock:
         now = T0
 
     application = create_app(config, repo, start_scheduler=False)
     application.state.engine.clock = lambda: Clock.now
     application.state.clock = Clock
+    authorize(application, "admin")
     return application
 
 
@@ -188,10 +189,12 @@ def test_overview_reads_notices_from_memory(client, app, add, monkeypatch):
     assert client.get(BASE).json()[0]["text"] == "메모리에서"
 
 
-def test_notices_survive_restart(client, config, repo, add):
+def test_notices_survive_restart(client, config, repo, add, authorize):
     first = add(T0, text="재시작해도 남는다", until=LATER)
     second = add(T0 + 1, text="주의도", level="warning")
-    with TestClient(create_app(config, Repository(repo.db_url), start_scheduler=False)) as fresh:
+    fresh_app = create_app(config, Repository(repo.db_url), start_scheduler=False)
+    authorize(fresh_app, "admin")
+    with TestClient(fresh_app) as fresh:
         assert fresh.get(BASE).json() == [second, first], "시작할 때 DB 에서 읽는다"
         assert [n["text"] for n in fresh.get("/api/v1/overview").json()["notices"]] == [
             "주의도",
@@ -199,8 +202,9 @@ def test_notices_survive_restart(client, config, repo, add):
         ]
 
 
-def test_without_db_there_are_no_notices(config, registry):
+def test_without_db_there_are_no_notices(config, registry, authorize):
     app = create_app(config, start_scheduler=False, use_db=False, registry=registry)
+    authorize(app, "admin")
     with TestClient(app) as client:
         assert client.get("/api/v1/overview").json()["notices"] == []
         assert client.get(BASE).json() == []

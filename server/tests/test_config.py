@@ -119,6 +119,90 @@ def test_example_yaml_loads(tmp_path: Path):
     example = Path(__file__).resolve().parents[2] / "deploy" / "runboard.example.yaml"
     cfg = load_server_config(example, env={"RUNBOARD_SETTINGS": str(_write(tmp_path))})
     assert cfg.server.retention.raw_days == 7 and cfg.server.retention.agg_days == 90
+    assert (cfg.auth.session_days, cfg.auth.session_max_days) == (14, 30)
+    assert cfg.storage == ServerConfig().storage, "예시는 기본값을 그대로 적는다"
+    assert cfg.terminal == ServerConfig().terminal, "예시는 기본값을 그대로 적는다"
+
+
+def test_terminal_section(tmp_path: Path):
+    env = {"RUNBOARD_SETTINGS": str(_write(tmp_path))}
+    term = load_server_config(None, env=env).terminal
+    assert (term.enabled, term.connect_timeout_s, term.max_per_account, term.max_total) == (
+        True,
+        10,
+        4,
+        32,
+    )
+    assert term.allowed_networks == ["10.0.0.0/8", "192.168.0.0/16"], (
+        "Docker 브리지(172.16/12)는 뺀다"
+    )
+    assert term.allowed_clients == [
+        "127.0.0.0/8",
+        "10.0.0.0/8",
+        "192.168.0.0/16",
+        "::1/128",
+        "fc00::/7",
+    ], (
+        "Docker 브리지(172.16/12)는 뺀다. 컨테이너의 서버는 외부 접속을 브리지 게이트웨이 주소로 볼 수 있다"
+    )
+    yaml_file = tmp_path / "runboard.yaml"
+    yaml_file.write_text(
+        "terminal:\n  allowed_networks: [10.0.3.54/16, '172.17.0.0/16']\n"
+        "  allowed_clients: ['0.0.0.0/0', '::/0']\n  connect_timeout_s: 30\n",
+        encoding="utf-8",
+    )
+    term = load_server_config(yaml_file, env=env).terminal
+    assert term.allowed_networks == ["10.0.0.0/16", "172.17.0.0/16"], "호스트 비트는 지운다"
+    assert term.allowed_clients == ["0.0.0.0/0", "::/0"] and term.connect_timeout_s == 30
+    for body, field in (
+        ("allowed_networks: [lab]", "allowed_networks"),  # 이름은 받지 않는다
+        ("allowed_clients: ['10.0.0.0/33']", "allowed_clients"),
+        ("connect_timeout_s: 0", "connect_timeout_s"),
+        ("connect_timeout_s: 121", "connect_timeout_s"),
+        ("max_per_account: 0", "max_per_account"),
+        ("max_total: 0", "max_total"),
+    ):
+        yaml_file.write_text(f"terminal:\n  {body}\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=field):
+            load_server_config(yaml_file, env=env)
+
+
+def test_storage_thresholds_are_validated(tmp_path: Path):
+    env = {"RUNBOARD_SETTINGS": str(_write(tmp_path))}
+    st = load_server_config(None, env=env).storage
+    assert (st.display_name_prefix, st.usage_warn_pct, st.usage_crit_pct) == ("Storage_", 85, 95)
+    assert (st.disk_temp_warn_c, st.ssd_temp_warn_c) == (55, 70)
+    yaml_file = tmp_path / "runboard.yaml"
+    yaml_file.write_text(
+        "storage:\n  display_name_prefix: NAS-\n  usage_warn_pct: 70\n  usage_crit_pct: 80\n",
+        encoding="utf-8",
+    )
+    st = load_server_config(yaml_file, env=env).storage
+    assert (st.display_name_prefix, st.usage_warn_pct, st.usage_crit_pct) == ("NAS-", 70, 80)
+    for body, field in (
+        ("usage_warn_pct: 95\n  usage_crit_pct: 90", "usage_warn_pct"),  # 주의가 위험보다 높다
+        ("usage_warn_pct: 95", "usage_warn_pct"),  # 위험 기본값 95 와 같다
+        ("usage_crit_pct: 101", "usage_crit_pct"),
+        ("usage_warn_pct: 0", "usage_warn_pct"),
+    ):
+        yaml_file.write_text(f"storage:\n  {body}\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=field):
+            load_server_config(yaml_file, env=env)
+
+
+def test_auth_session_validation(tmp_path: Path):
+    env = {"RUNBOARD_SETTINGS": str(_write(tmp_path))}
+    assert load_server_config(None, env=env).auth.session_days == 14
+    yaml_file = tmp_path / "runboard.yaml"
+    yaml_file.write_text("auth:\n  session_days: 7\n  session_max_days: 60\n", encoding="utf-8")
+    cfg = load_server_config(yaml_file, env=env)
+    assert (cfg.auth.session_days, cfg.auth.session_max_days) == (7, 60)
+    yaml_file.write_text("auth:\n  session_days: 40\n  session_max_days: 30\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="session_max_days"):
+        load_server_config(yaml_file, env=env)  # 절대 만료가 슬라이딩보다 짧으면 안 된다
+    yaml_file.write_text("auth:\n  session_days: 0\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="session_days"):
+        load_server_config(yaml_file, env=env)
 
 
 def test_owner_ignore_commands(tmp_path: Path):

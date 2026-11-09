@@ -2,17 +2,24 @@
 
 사용자·공용 서비스는 DB 에 쓰고 다시 읽어 엔진에 넣는다. DB 가 원본이고 엔진은 그 사본으로 판정한다.
 공지도 DB 에 쓰고 다시 읽지만 판정과 무관하므로 등록 정보와 따로 넣는다 (작업을 다시 판정하지 않는다).
-노드는 이미 DB 에 있으므로 목록, 화면 이름 변경과 삭제만 한다.
-로그인이 없다. 대시보드처럼 주소를 아는 누구나 고칠 수 있다 (README '운영 배포').
+노드는 이미 DB 에 있으므로 목록, 화면 이름 변경과 삭제만 한다. GPU 노드와 스토리지 노드를 함께 다루고
+식별자가 두 종류에서 겹칠 수 있어 ?kind=gpu|storage 로 가린다.
+노드의 터미널 접속 정보(ssh_targets)도 여기서 고친다: SSH 주소·포트, 호스트 키 등록·초기화.
+router 전체에 require_admin 을 걸어 관리자만 쓴다 (계정 API 는 api/accounts.py).
 """
 
 from __future__ import annotations
 
-from typing import Annotated
+import logging
+import unicodedata
+from collections.abc import Callable
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Path, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator
+from starlette.concurrency import run_in_threadpool
 
+from runboard_server.api.accounts import require_admin
 from runboard_server.errors import Conflict
 from runboard_server.notices import NoticeEntry, NoticeFields
 from runboard_server.registry import (
@@ -23,12 +30,19 @@ from runboard_server.registry import (
     UserFields,
     check_chars,
 )
-from runboard_server.views import NodeBrief, NodeOut
+from runboard_server.terminal.ssh import FetchError, fetch_host_key
+from runboard_server.terminal.target import SshTarget, node_host, parse_ip, port_of
+from runboard_server.views import NodeBrief
 
-router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/v1/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
 # 경로의 행 번호. 상한은 DB 정수 열의 최댓값이다. 그 밖의 값은 PostgreSQL 이 비교도 못 해 500 이 된다
 RowId = Annotated[int, Path(ge=1, le=2_147_483_647, description="DB 행 번호")]
+Kind = Literal["gpu", "storage"]
+NodeKind = Annotated[
+    Kind | None, Query(description="gpu | storage. 없으면 두 종류에서 찾는다 (둘 다에 있으면 409)")
+]
 
 
 class UserOrder(BaseModel):
@@ -47,6 +61,42 @@ class NodeRename(BaseModel):
         if not value:
             raise ValueError("화면 이름을 적는다")
         return check_chars(value, "화면 이름")
+
+
+class SshAddress(BaseModel):
+    """관리자가 정하는 터미널 SSH 주소·포트. null(빈 주소)이면 보고된 IP·22 를 쓴다."""
+
+    host: str | None = Field(default=None, description="호스트명 또는 IP. 포트는 port 로 따로")
+    port: int | None = Field(default=None, description="1~65535")
+
+    @field_validator("host", mode="before")
+    @classmethod
+    def _host(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("주소는 글자로 적는다")
+        value = value.strip()
+        if not value:
+            return None
+        if len(value) > 255:
+            raise ValueError("주소는 255자 이하다")
+        if any(c.isspace() or unicodedata.category(c) == "Cc" for c in value):
+            raise ValueError("주소에 공백·제어 문자는 넣지 않는다")
+        if any(unicodedata.category(c) == "Cs" for c in value):  # DB 에 넣지 못해 500 이 된다
+            raise ValueError("주소에 쓸 수 없는 글자가 있다")
+        if ":" in value and parse_ip(value) is None:
+            raise ValueError("주소 형식이 올바르지 않다")
+        return value
+
+    @field_validator("port", mode="before")
+    @classmethod
+    def _port(cls, value: object) -> int | None:
+        if value is None:
+            return None
+        if type(value) is not int or not 1 <= value <= 65535:
+            raise ValueError("포트는 1~65535 사이의 정수다")
+        return value
 
 
 def _repo(request: Request):
@@ -213,23 +263,135 @@ def delete_notice(notice_id: RowId, request: Request) -> Response:
 # ---------------------------------------------------------------------- 노드
 
 
+def _nodes_of(request: Request, key: str, kind: Kind | None) -> tuple[Kind, object]:
+    """노드의 종류와 그 노드를 가진 엔진 (GPU 또는 스토리지). kind 가 없으면 두 종류에서 찾는다. 없으면 404.
+
+    두 종류에 다 있으면(한 머신에서 두 에이전트가 node_id 없이 호스트명으로 보고) 어느 쪽인지 모르니 409.
+    엔진 락을 잡으므로 async 라우트는 스레드풀에서 부른다.
+    """
+    engines = {"gpu": request.app.state.engine, "storage": request.app.state.storage}
+    if kind is not None:
+        if not engines[kind].has_node(key):
+            raise _not_found("노드가", key)
+        return kind, engines[kind]
+    found = [k for k, engine in engines.items() if engine.has_node(key)]
+    if len(found) > 1:
+        raise Conflict("종류를 지정한다 (?kind=gpu|storage)")
+    if not found:
+        raise _not_found("노드가", key)
+    return found[0], engines[found[0]]
+
+
+def _with_ssh(brief: NodeBrief, target: SshTarget | None) -> NodeBrief:
+    if target is None:
+        return brief
+    return brief.model_copy(
+        update={
+            "ssh_host": target.host,
+            "ssh_port": target.port,
+            "ssh_fingerprint": target.fingerprint,
+        }
+    )
+
+
+def _save_ssh(nodes, key: str, save: Callable[[], SshTarget]) -> NodeBrief:
+    """노드가 있을 때만 터미널 접속 정보를 쓰고(save) 노드 한 줄에 채운다. 없으면 쓰지 않고 404.
+
+    노드 삭제와 같은 엔진 락 안에서 한다. 삭제는 노드 행과 접속 정보 행을 함께 지운다. 확인과 쓰기 사이에 삭제가
+    끼면 지워진 노드의 행이 남고, 같은 식별자로 다시 등록되는 노드가 그 주소·키를 이어받는다.
+    """
+    with nodes.lock:
+        brief = nodes.node_brief(key)
+        if brief is None:
+            raise _not_found("노드가", key)
+        return _with_ssh(brief, save())
+
+
 @router.get("/nodes", response_model=list[NodeBrief])
 def list_nodes(request: Request) -> list[NodeBrief]:
-    """화면 이름·식별자·연결 상태만 담은 목록. 대시보드와 같은 순서다."""
-    return request.app.state.engine.node_list()
+    """화면 이름·식별자·연결 상태만 담은 목록. GPU 노드(대시보드 순서) 다음에 스토리지 노드(같은 규칙).
+
+    ssh_* 는 엔진 락을 놓은 뒤 DB 에서 한 번에 읽어 채운다.
+    """
+    briefs = request.app.state.engine.node_list() + request.app.state.storage.node_list()
+    repo = request.app.state.repo
+    if repo is None or not briefs:
+        return briefs
+    targets = repo.ssh_targets()
+    return [_with_ssh(b, targets.get((b.kind, b.key))) for b in briefs]
 
 
-@router.patch("/nodes/{key}", response_model=NodeOut)
-def rename_node(key: str, body: NodeRename, request: Request) -> NodeOut:
-    out = request.app.state.engine.rename_node(key, body.display_name)
+@router.patch("/nodes/{key}", response_model=NodeBrief)
+def rename_node(key: str, body: NodeRename, request: Request, kind: NodeKind = None) -> NodeBrief:
+    kind, nodes = _nodes_of(request, key, kind)
+    out = nodes.rename_node(key, body.display_name)
     if out is None:
         raise _not_found("노드가", key)
-    return out
+    repo = request.app.state.repo
+    return _with_ssh(out, repo.ssh_target(kind, key) if repo is not None else None)
 
 
 @router.delete("/nodes/{key}", status_code=204, response_class=Response)
-def delete_node(key: str, request: Request) -> Response:
-    """끊긴 노드만 지운다. 그 에이전트가 다시 보고하면 새 Server_n 으로 다시 등록된다."""
-    if not request.app.state.engine.delete_node(key):
+def delete_node(key: str, request: Request, kind: NodeKind = None) -> Response:
+    """끊긴 노드만 지운다. 그 에이전트가 다시 보고하면 새 Server_n·Storage_n 으로 다시 등록된다.
+
+    터미널 접속 정보(주소·호스트 키)도 같이 지운다 (저장소가 노드 행과 한 트랜잭션에서).
+    """
+    _, nodes = _nodes_of(request, key, kind)
+    if not nodes.delete_node(key):
         raise _not_found("노드가", key)
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------------- 노드 터미널 (SSH)
+
+
+@router.put("/nodes/{key}/ssh", response_model=NodeBrief)
+def set_node_ssh(key: str, body: SshAddress, request: Request, kind: NodeKind = None) -> NodeBrief:
+    """터미널 SSH 주소·포트. null 이면 보고된 IP·22. 등록한 호스트 키는 그대로 둔다 (다른 키를 내면 거부된다)."""
+    repo = _repo(request)
+    kind, nodes = _nodes_of(request, key, kind)
+    brief = _save_ssh(nodes, key, lambda: repo.set_ssh_address(kind, key, body.host, body.port))
+    log.info("노드 %s(%s) SSH 주소: %s:%s", key, kind, body.host or "보고된 IP", body.port or 22)
+    return brief
+
+
+@router.post("/nodes/{key}/ssh-key", response_model=NodeBrief)
+async def pin_node_host_key(key: str, request: Request, kind: NodeKind = None) -> NodeBrief:
+    """노드의 지금 호스트 키를 가져와 등록한다 (있으면 바꾼다). 키 교환까지만 하고 자격 증명은 보내지 않는다.
+
+    가져오는 주소는 터미널과 같다 (관리자 주소, 없으면 allowed_networks 안의 보고된 IP). 실패하면 502.
+    async 라우트라 저장소·엔진 호출은 스레드풀로 넘긴다.
+    """
+    repo = _repo(request)
+    cfg = request.app.state.config.terminal
+    kind, nodes = await run_in_threadpool(_nodes_of, request, key, kind)
+    address = await run_in_threadpool(nodes.node_address, key)
+    if address is None:
+        raise _not_found("노드가", key)
+    current = await run_in_threadpool(repo.ssh_target, kind, key)
+    host, problem = node_host(cfg, address[1], current)
+    port = port_of(current)
+    if problem is not None:
+        raise HTTPException(status_code=502, detail=f"호스트 키를 가져오지 못했다: {problem}")
+    try:
+        host_key, fingerprint = await fetch_host_key(host, port, cfg.connect_timeout_s)
+    except FetchError as exc:
+        log.warning("노드 %s(%s) 호스트 키 가져오기 실패 (%s:%d): %s", key, kind, host, port, exc)
+        raise HTTPException(status_code=502, detail=f"호스트 키를 가져오지 못했다: {exc}") from None
+    seen = request.app.state.engine.clock()
+    brief = await run_in_threadpool(
+        _save_ssh, nodes, key, lambda: repo.pin_host_key(kind, key, host_key, fingerprint, seen)
+    )
+    log.info("노드 %s(%s) 호스트 키 등록 (%s:%d): %s", key, kind, host, port, fingerprint)
+    return brief
+
+
+@router.delete("/nodes/{key}/ssh-key", status_code=204, response_class=Response)
+def unpin_node_host_key(key: str, request: Request, kind: NodeKind = None) -> Response:
+    """등록한 호스트 키를 지운다. 다시 등록할 때까지 그 노드의 터미널은 열리지 않는다."""
+    repo = _repo(request)
+    kind, nodes = _nodes_of(request, key, kind)
+    _save_ssh(nodes, key, lambda: repo.unpin_host_key(kind, key))
+    log.info("노드 %s(%s) 호스트 키 초기화", key, kind)
     return Response(status_code=204)

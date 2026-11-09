@@ -34,11 +34,11 @@ def _check_name(value: str, what: str) -> str:
 
 
 def check_chars(value: str, what: str) -> str:
-    """제어 문자(탭·NUL 등)를 받지 않는다. 공지와 노드 화면 이름이 쓴다 (화면에 한 줄로 보인다).
+    """제어 문자(탭·NUL 등)를 받지 않는다. 공지·노드 화면 이름·계정의 이름·소속·이메일이 쓴다 (화면에 한 줄로 보인다).
 
     여기 등록 정보 필드에는 걸지 않는다. DB 에서 읽을 때도 같은 모델로 검증하므로 전에 들어간 행이 빠진다.
     그쪽 NUL 은 저장소가 422 로 돌려준다 (Repository._writing). 짝 없는 서로게이트(UTF-8 이 아닌 CLI 인자
-    등)는 어느 필드든 pydantic 의 문자열 검증이 막는다.
+    등)는 길이 제한을 건 필드면 pydantic 의 문자열 검증이 막는다.
     """
     if any(unicodedata.category(c) == "Cc" for c in value):
         raise ValueError(f"{what}에 제어 문자(탭 등)는 넣지 않는다")

@@ -1,0 +1,154 @@
+"""스토리지 API 응답 모델 (/api/v1/storage). 엔진이 만들고 라우터가 그대로 돌려준다. 프론트는 이 모양에 의존한다.
+
+바이트는 정수, 속도는 바이트/초다. 사용률은 df 처럼 used/(used+free)·100 이다. 항목마다 건강은 health
+(ok | warn | crit) 이고, 어레이의 level 은 RAID 수준 그대로다.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from runboard_common.schemas import ReportError
+from runboard_common.storage import ArrayReport, DirUsage, DiskReport, NetReport, VolumeReport
+from runboard_server.views import NoticeOut
+
+Health = Literal["ok", "warn", "crit"]
+
+
+class StorageCapacityOut(BaseModel):
+    """카드의 용량 한 줄: ZFS 가 아닌 볼륨 하나 또는 ZFS 풀 하나."""
+
+    id: str = Field(
+        description="볼륨은 마운트 위치, ZFS 풀은 'zfs:<풀>'. 이력의 용량 행 id 와 같다"
+    )
+    label: str = Field(description="마운트 위치 또는 풀 이름")
+    kind: Literal["volume", "zfs_pool"]
+    device: str = Field(description="볼륨은 장치(/dev/md0), ZFS 풀은 풀 이름")
+    fstype: str
+    used_bytes: int
+    free_bytes: int
+    size_bytes: int = Field(description="used + free. 예약 블록은 빠진다")
+    used_pct: float = Field(description="used/size·100. size 가 0 이면 0")
+    inodes_pct: float | None = Field(description="볼륨만. 파일시스템이 알려 주지 않으면 null")
+    readonly: bool
+    health: Health
+
+
+class StorageVolumeOut(VolumeReport):
+    """볼륨 표의 한 줄 (ZFS 데이터셋 포함). total_bytes 는 예약 블록까지 든 전체다."""
+
+    used_pct: float = Field(description="used/(used+free)·100. 둘 다 0 이면 0")
+    inodes_pct: float | None
+    health: Health
+
+
+class StorageDiskOut(DiskReport):
+    health: Health
+
+
+class StorageArrayOut(ArrayReport):
+    health: Health
+
+
+class StorageNodeOut(BaseModel):
+    kind: Literal["storage"] = "storage"
+    key: str = Field(description="노드 식별자. 에이전트 node_id, 없으면 노드 이름. API 경로에 쓴다")
+    display_name: str = Field(description="화면 이름. 처음 보고한 순서대로 Storage_n 을 자동 배정")
+    hostname: str
+    node_id: str | None
+    ip: str | None
+    conn_status: str
+    last_received_ts: float
+    last_measured_ts: float
+    age_s: float
+    report_interval_s: float | None
+    clock_skew_s: float
+    clock_skew_flag: bool
+    boot_id: str
+    agent_version: str
+    os: str | None
+    kernel: str | None
+    uptime_s: float | None
+    cpu_percent: float | None
+    load_1m: float | None
+    mem_used_mb: int | None
+    mem_total_mb: int | None
+    size_bytes: int = Field(description="용량 행 합계")
+    used_bytes: int
+    free_bytes: int
+    used_pct: float | None = Field(
+        description="used/size·100. 용량 행이 없거나 size 가 0 이면 null"
+    )
+    read_bps: float | None = Field(description="디스크 읽기의 합. 디스크가 전부 null 이면 null")
+    write_bps: float | None
+    rx_bps: float | None = Field(description="NIC 수신의 합. NIC 가 전부 null 이면 null")
+    tx_bps: float | None
+    health: Health
+    badges: list[str]
+    errors: list[ReportError]
+    capacity: list[StorageCapacityOut] = Field(description="볼륨(보고 순서) 다음에 ZFS 풀")
+    volumes: list[StorageVolumeOut]
+    disks: list[StorageDiskOut]
+    arrays: list[StorageArrayOut]
+    nets: list[NetReport]
+    dirs: list[DirUsage]
+
+
+class StorageSummary(BaseModel):
+    """끊긴 노드도 마지막 값으로 센다."""
+
+    nodes: int
+    nodes_offline: int
+    nodes_warn: int
+    nodes_crit: int
+    size_bytes: int
+    used_bytes: int
+    free_bytes: int
+
+
+class StorageOverviewOut(BaseModel):
+    generated_ts: float
+    summary: StorageSummary
+    nodes: list[StorageNodeOut] = Field(description="처음 본 순서(seq)")
+    notices: list[NoticeOut] = Field(description="GPU overview 의 notices 와 같은 목록")
+
+
+class StorageCapacityPoint(BaseModel):
+    """칸의 마지막 값. 데이터가 없는 칸은 값이 전부 null 이다."""
+
+    ts: int
+    used_bytes: int | None
+    free_bytes: int | None
+    size_bytes: int | None
+    used_pct: float | None
+
+
+class StorageCapacitySeries(BaseModel):
+    id: str
+    label: str
+    points: list[StorageCapacityPoint]
+
+
+class StorageIoPoint(BaseModel):
+    """칸의 평균 속도 (바이트/초). 데이터가 없는 칸은 null 이다."""
+
+    ts: int
+    read_bps: float | None
+    write_bps: float | None
+    rx_bps: float | None
+    tx_bps: float | None
+
+
+class StorageHistoryOut(BaseModel):
+    key: str
+    display_name: str
+    range: str = Field(description="24h | 7d")
+    step_s: int = Field(description="점 간격(초). 24h 는 300 (288점), 7d 는 3600 (168점)")
+    from_ts: int = Field(description="첫 점의 구간 시작")
+    to_ts: int = Field(description="마지막 점의 구간 끝. 닫힌 구간까지만 담는다")
+    capacity: list[StorageCapacitySeries] = Field(
+        description="범위 안에 샘플이 하나라도 있는 용량 행, id 순. 점은 빈 칸 없이 고정 격자"
+    )
+    io: list[StorageIoPoint] = Field(description="노드 전체 속도. 빈 칸 없이 고정 격자")

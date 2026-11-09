@@ -8,13 +8,14 @@ DB 접속 정보는 git 에 올리지 않는 settings.ini 에 따로 둔다. 코
 from __future__ import annotations
 
 import configparser
+import ipaddress
 import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 
@@ -67,6 +68,24 @@ class AuthSection(BaseModel):
         default=None,
         description="등록 토큰. 이 토큰으로 보고하는 노드는 이름을 미리 등록하지 않아도 참여한다 (재시작 불필요)",
     )
+    session_days: int = Field(
+        default=14,
+        gt=0,
+        le=3650,
+        description="로그인 유지 기간(일). 마지막 사용 시각부터 이만큼 지나면 세션이 끝난다",
+    )
+    session_max_days: int = Field(
+        default=30,
+        gt=0,
+        le=3650,
+        description="로그인 절대 만료(일). 로그인 시각부터 이만큼 지나면 끝난다. session_days 이상이어야 한다",
+    )
+
+    @model_validator(mode="after")
+    def _session_bounds(self) -> AuthSection:
+        if self.session_max_days < self.session_days:
+            raise ValueError("auth.session_max_days 는 session_days 이상이어야 한다")
+        return self
 
 
 class Thresholds(BaseModel):
@@ -83,6 +102,74 @@ class Thresholds(BaseModel):
     busy_util_pct: float = 90.0
     clock_skew_max_s: float = 60.0
     util_history_s: float = 120.0
+
+
+class StorageSection(BaseModel):
+    """스토리지 노드 (storage/): 화면 이름과 건강 판정 임계값. 사용률은 df 처럼 used/(used+free) 다."""
+
+    display_name_prefix: str = Field(
+        default="Storage_",
+        description="처음 본 스토리지 노드의 화면 이름 접두어. Storage_1, Storage_2 … 순으로 붙는다",
+    )
+    usage_warn_pct: float = Field(
+        default=85, gt=0, le=100, description="용량·inode 사용률이 이 이상이면 주의"
+    )
+    usage_crit_pct: float = Field(
+        default=95, gt=0, le=100, description="용량·inode 사용률이 이 이상이면 위험"
+    )
+    disk_temp_warn_c: int = Field(default=55, description="HDD 온도가 이 이상이면 주의")
+    ssd_temp_warn_c: int = Field(
+        default=70, description="SSD·NVMe(회전 여부를 모르는 디스크 포함) 온도가 이 이상이면 주의"
+    )
+
+    @model_validator(mode="after")
+    def _usage_bounds(self) -> StorageSection:
+        if self.usage_warn_pct >= self.usage_crit_pct:
+            raise ValueError("storage.usage_warn_pct 는 usage_crit_pct 보다 작아야 한다")
+        return self
+
+
+class TerminalSection(BaseModel):
+    """노드 터미널 (웹 SSH, terminal/). 노드 계정의 비밀번호로만 로그인하고 호스트 키는 관리자가 등록한다.
+
+    서버가 평문 HTTP 라 비밀번호와 입력이 그대로 오간다. 그래서 브라우저 주소(allowed_clients)를 기본은 내부망으로
+    막는다. 접속할 노드 주소는 관리자가 정한 주소, 없으면 보고된 IP 이고 보고된 IP 는 allowed_networks 안이어야 한다.
+    """
+
+    enabled: bool = Field(default=True, description="false 면 터미널을 열지 않는다")
+    connect_timeout_s: float = Field(
+        default=10, gt=0, le=120, description="SSH 접속(인증까지)·호스트 키 가져오기 제한 시간(초)"
+    )
+    max_per_account: int = Field(default=4, ge=1, description="계정 하나가 동시에 여는 터미널 수")
+    max_total: int = Field(default=32, ge=1, description="서버 전체 동시 터미널 수")
+    allowed_networks: list[str] = Field(
+        default_factory=lambda: ["10.0.0.0/8", "192.168.0.0/16"],
+        description="보고된 노드 IP 가 이 안일 때만 접속한다. 172.16.0.0/12 는 Docker 브리지와 겹쳐 뺐다",
+    )
+    allowed_clients: list[str] = Field(
+        default_factory=lambda: [
+            "127.0.0.0/8",
+            "10.0.0.0/8",
+            "192.168.0.0/16",
+            "::1/128",
+            "fc00::/7",
+        ],
+        description="터미널을 여는 브라우저의 주소(서버가 본 접속 주소)가 이 안이어야 한다. 172.16.0.0/12 는 "
+        "Docker 브리지와 겹쳐 뺐다 (컨테이너의 서버가 외부 접속을 브리지 게이트웨이 주소로 볼 수 있다)",
+    )
+
+    @field_validator("allowed_networks", "allowed_clients")
+    @classmethod
+    def _networks(cls, values: list[str], info: ValidationInfo) -> list[str]:
+        out = []
+        for value in values:
+            try:
+                out.append(str(ipaddress.ip_network(value, strict=False)))
+            except ValueError:
+                raise ValueError(
+                    f"terminal.{info.field_name} 의 값이 네트워크 주소가 아니다: {value}"
+                ) from None
+        return out
 
 
 class OwnerRules(BaseModel):
@@ -104,6 +191,8 @@ class ServerConfig(BaseModel):
     auth: AuthSection = Field(default_factory=AuthSection)
     thresholds: Thresholds = Field(default_factory=Thresholds)
     owner: OwnerRules = Field(default_factory=OwnerRules)
+    storage: StorageSection = Field(default_factory=StorageSection)
+    terminal: TerminalSection = Field(default_factory=TerminalSection)
 
 
 def load_db_url(path: Path) -> str:

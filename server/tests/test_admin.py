@@ -1,10 +1,16 @@
-"""관리 API: 사용자·공용 서비스를 DB 에 쓰고 판정에 바로 쓴다. 노드 목록·이름 변경·삭제."""
+"""관리 API: 사용자·공용 서비스를 DB 에 쓰고 판정에 바로 쓴다. 노드(GPU·스토리지) 목록·이름 변경·삭제와
+터미널 접속 정보 (호스트 키를 실제로 가져오는 것은 test_terminal 에서 본다).
+"""
+
+import json
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
 
 from runboard_agent.collector.fake import CHURN_PERIOD_S, fake_ip
-from runboard_server.db.models import NodeRow, SessionRow, WorkloadRow
+from runboard_server.api import admin
+from runboard_server.db.models import NodeRow, SessionRow, StorageNodeRow, WorkloadRow
 from runboard_server.db.repo import Repository
 from runboard_server.main import create_app
 
@@ -15,7 +21,7 @@ JOIN_TOKEN = "join-token"
 
 
 @pytest.fixture
-def app(config, registry, repo, seed):
+def app(config, registry, repo, seed, authorize):
     seed(repo, registry)
     config.auth.shared_token = JOIN_TOKEN
 
@@ -25,6 +31,7 @@ def app(config, registry, repo, seed):
     application = create_app(config, repo, start_scheduler=False)
     application.state.engine.clock = lambda: Clock.now
     application.state.clock = Clock
+    authorize(application, "admin")  # 관리 API 는 관리자만
     return application
 
 
@@ -48,6 +55,22 @@ def report(client, app, fake_report):
         assert r.status_code == 204
 
     return _report
+
+
+@pytest.fixture
+def storage_send(client, app, storage_report):
+    """now 시각으로 시계를 옮기고 등록 토큰으로 스토리지 보고를 보낸다."""
+
+    def _send(now: float, node: str = "nas01") -> None:
+        app.state.clock.now = now
+        r = client.post(
+            "/api/v1/storage/report",
+            content=storage_report(now=now, node=node).model_dump_json(),
+            headers={"Authorization": f"Bearer {JOIN_TOKEN}", "Content-Type": "application/json"},
+        )
+        assert r.status_code == 204
+
+    return _send
 
 
 def gpu(client, index: int, node: str = "fake01") -> dict:
@@ -131,7 +154,9 @@ def test_values_the_db_refuses_are_422_not_500(client):
     assert client.delete("/api/v1/admin/services/2147483647").status_code == 404, "범위 안이면 없다"
 
 
-def test_registry_changes_apply_to_running_workloads_and_persist(client, config, repo, report):
+def test_registry_changes_apply_to_running_workloads_and_persist(
+    client, config, repo, report, authorize
+):
     report(BASE + 5)
     assert gpu(client, 6)["workloads"][0]["owner"] is None, "컨테이너 안 root, 라벨 없음"
 
@@ -147,7 +172,9 @@ def test_registry_changes_apply_to_running_workloads_and_persist(client, config,
         "김민수",
     ), "컨테이너 stoic_lovelace 가 별칭으로 맞는다. 돌고 있던 작업도 다음 보고에서 다시 판정한다"
 
-    with TestClient(create_app(config, Repository(repo.db_url), start_scheduler=False)) as fresh:
+    fresh_app = create_app(config, Repository(repo.db_url), start_scheduler=False)
+    authorize(fresh_app, "admin")
+    with TestClient(fresh_app) as fresh:
         users = fresh.get("/api/v1/admin/users").json()
         assert next(u for u in users if u["username"] == "minsu")["aliases"] == ["stoic"], (
             "재시작해도 DB 에서 읽는다"
@@ -262,6 +289,7 @@ def test_node_list_is_compact_and_in_dashboard_order(client, report):
     nodes = client.get("/api/v1/admin/nodes").json()
     assert nodes == [
         {
+            "kind": "gpu",
             "key": "fake02",
             "display_name": "Server_1",
             "hostname": "fake02",
@@ -272,8 +300,12 @@ def test_node_list_is_compact_and_in_dashboard_order(client, report):
             "conn_status": "offline",
             "last_received_ts": BASE + 5,
             "age_s": 35.0,
+            "ssh_host": None,
+            "ssh_port": None,
+            "ssh_fingerprint": None,
         },
         {
+            "kind": "gpu",
             "key": "fake01",
             "display_name": "연구실-A100",
             "hostname": "fake01",
@@ -284,7 +316,176 @@ def test_node_list_is_compact_and_in_dashboard_order(client, report):
             "conn_status": "online",
             "last_received_ts": BASE + 40,
             "age_s": 0.0,
+            "ssh_host": None,
+            "ssh_port": None,
+            "ssh_fingerprint": None,
         },
     ], "처음 본 순서. GPU 는 수만 담는다"
     overview = client.get("/api/v1/overview").json()["nodes"]
     assert [n["key"] for n in overview] == ["fake02", "fake01"], "대시보드와 같은 순서"
+
+
+def test_node_list_has_gpu_nodes_then_storage_nodes(client, report, storage_send):
+    storage_send(BASE + 5)
+    report(BASE + 6)
+    storage_send(BASE + 7, node="nas02")
+    nodes = client.get("/api/v1/admin/nodes").json()
+    assert [(n["kind"], n["key"], n["display_name"], n["seq"], n["gpu_count"]) for n in nodes] == [
+        ("gpu", "fake01", "Server_1", 1, 8),
+        ("storage", "nas01", "Storage_1", 1, 0),
+        ("storage", "nas02", "Storage_2", 2, 0),
+    ], "GPU 노드 다음에 스토리지 노드. 순번은 종류마다 따로, 스토리지는 GPU 0"
+    assert nodes[1] == {
+        "kind": "storage",
+        "key": "nas01",
+        "display_name": "Storage_1",
+        "hostname": "nas01",
+        "node_id": None,
+        "seq": 1,
+        "ip": "10.0.5.21",
+        "gpu_count": 0,
+        "conn_status": "online",
+        "last_received_ts": BASE + 5,
+        "age_s": 2.0,
+        "ssh_host": None,
+        "ssh_port": None,
+        "ssh_fingerprint": None,
+    }
+
+
+def test_rename_and_delete_pick_the_node_kind(client, repo, report, storage_send):
+    """한 머신에서 두 에이전트가 node_id 없이 호스트명으로 보고하면 두 종류의 식별자가 겹친다."""
+    report(BASE + 5)
+    storage_send(BASE + 5, node="fake01")
+    storage_send(BASE + 5, node="nas01")
+    base = "/api/v1/admin/nodes"
+    ambiguous = (409, "종류를 지정한다 (?kind=gpu|storage)")
+    r = client.patch(f"{base}/fake01", json={"display_name": "x"})
+    assert (r.status_code, r.json()["detail"]) == ambiguous
+    r = client.delete(f"{base}/fake01")
+    assert (r.status_code, r.json()["detail"]) == ambiguous
+
+    r = client.patch(f"{base}/fake01?kind=storage", json={"display_name": " 백업 NAS "})
+    assert r.status_code == 200
+    assert r.json() == {
+        "kind": "storage",
+        "key": "fake01",
+        "display_name": "백업 NAS",
+        "hostname": "fake01",
+        "node_id": None,
+        "seq": 1,
+        "ip": "10.0.5.21",
+        "gpu_count": 0,
+        "conn_status": "online",
+        "last_received_ts": BASE + 5,
+        "age_s": 0.0,
+        "ssh_host": None,
+        "ssh_port": None,
+        "ssh_fingerprint": None,
+    }, "이름 변경은 목록과 같은 한 줄(NodeBrief)을 돌려준다"
+    r = client.patch(f"{base}/fake01?kind=gpu", json={"display_name": "A100"})
+    assert r.status_code == 200 and (r.json()["kind"], r.json()["gpu_count"]) == ("gpu", 8)
+    assert set(r.json()) == set(client.get(base).json()[0]), "GPU 노드도 NodeBrief"
+    r = client.patch(f"{base}/nas01", json={"display_name": "nas-1"})
+    assert r.status_code == 200 and r.json()["kind"] == "storage", "한 종류에만 있으면 kind 없이"
+    assert client.patch(f"{base}/nas01?kind=gpu", json={"display_name": "y"}).status_code == 404
+    assert client.patch(f"{base}/nope", json={"display_name": "y"}).status_code == 404
+    assert client.patch(f"{base}/nas01?kind=disk", json={"display_name": "y"}).status_code == 422
+    with repo.orm() as db:
+        assert db.get(StorageNodeRow, "fake01").display_name == "백업 NAS"
+        assert db.get(NodeRow, "fake01").display_name == "A100"
+
+    r = client.delete(f"{base}/nas01")
+    assert r.status_code == 409 and "보고 중인" in r.json()["detail"]
+    report(BASE + 50)  # GPU 만 계속 보고한다. 스토리지 노드는 45초째 끊김 (주기 10초 + 30초)
+    assert client.delete(f"{base}/fake01?kind=storage").status_code == 204
+    assert client.delete(f"{base}/fake01?kind=storage").status_code == 404
+    assert client.delete(f"{base}/nas01").status_code == 204
+    assert [(n["kind"], n["key"]) for n in client.get(base).json()] == [("gpu", "fake01")], (
+        "같은 식별자의 GPU 노드는 그대로"
+    )
+    with repo.orm() as db:
+        assert db.query(StorageNodeRow).count() == 0
+    assert client.get("/api/v1/storage/nodes/fake01").status_code == 404
+
+    storage_send(BASE + 51, node="nas01")
+    assert client.get("/api/v1/storage/nodes/nas01").json()["display_name"] == "Storage_1", (
+        "지운 노드가 다시 보고하면 새로 등록된다"
+    )
+
+
+# ---------------------------------------------------------------------- 노드 터미널 (SSH)
+
+
+def test_ssh_settings_need_a_node_of_that_kind(client, repo, report):
+    """없는 노드의 접속 정보는 쓰지 않는다. 남으면 같은 식별자로 나중에 등록되는 노드가 이어받는다."""
+    report(BASE + 5)  # GPU 노드 fake01. 스토리지에는 없다
+    for key, kind in (("ghost", "gpu"), ("ghost", "storage"), ("fake01", "storage")):
+        base = f"/api/v1/admin/nodes/{key}"
+        r = client.put(f"{base}/ssh?kind={kind}", json={"host": "10.0.9.9", "port": 2222})
+        assert (r.status_code, r.json()["detail"]) == (404, f"노드가 없다: {key}"), kind
+        assert client.post(f"{base}/ssh-key?kind={kind}").status_code == 404
+        assert client.delete(f"{base}/ssh-key?kind={kind}").status_code == 404
+    assert repo.ssh_targets() == {}
+
+
+def test_ssh_address_write_and_node_deletion_take_turns(
+    client, app, repo, storage_send, monkeypatch
+):
+    """주소 쓰기는 노드 삭제와 같은 엔진 락 안에서 한다. 삭제가 쓰기 사이에 끼어 행이 남는 일이 없다."""
+    storage_send(BASE + 5)
+    app.state.clock.now = BASE + 60  # 끊겨서 지울 수 있다
+    deleting = threading.Thread(target=app.state.storage.delete_node, args=("nas01",))
+    write = repo.set_ssh_address
+
+    def write_while_deleting(*args):
+        deleting.start()
+        deleting.join(0.2)  # 쓰는 동안은 삭제가 기다린다
+        return write(*args)
+
+    monkeypatch.setattr(repo, "set_ssh_address", write_while_deleting)
+    r = client.put("/api/v1/admin/nodes/nas01/ssh?kind=storage", json={"host": "10.0.9.9"})
+    deleting.join(10)
+    assert (r.status_code, r.json()["ssh_host"]) == (200, "10.0.9.9")
+    assert not app.state.storage.has_node("nas01")
+    assert repo.ssh_targets() == {}, "뒤에 온 삭제가 행도 지운다"
+
+
+def test_host_key_is_not_pinned_for_a_node_deleted_meanwhile(
+    client, app, repo, storage_send, monkeypatch
+):
+    storage_send(BASE + 5)
+    app.state.clock.now = BASE + 60
+    app.state.config.terminal.allowed_networks = ["10.0.5.0/24"]  # 보고된 IP 10.0.5.21 로 가져온다
+
+    async def fetch_while_deleted(host: str, port: int, timeout: float) -> tuple[str, str]:
+        assert app.state.storage.delete_node("nas01"), "키를 가져오는 사이 다른 관리자가 지운다"
+        return "ssh-ed25519 AAAA", "SHA256:x"
+
+    monkeypatch.setattr(admin, "fetch_host_key", fetch_while_deleted)
+    r = client.post("/api/v1/admin/nodes/nas01/ssh-key?kind=storage")
+    assert (r.status_code, r.json()["detail"]) == (404, "노드가 없다: nas01")
+    assert repo.ssh_targets() == {}
+
+
+def test_ssh_address_with_a_lone_surrogate_is_422(client, repo, storage_send):
+    """짝 없는 서로게이트는 DB 에 넣지 못해 500 이 된다."""
+    storage_send(BASE + 5)
+    r = client.put(
+        "/api/v1/admin/nodes/nas01/ssh",
+        content=json.dumps({"host": "nas\ud800"}),
+        headers={"Content-Type": "application/json"},
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["msg"] == "Value error, 주소에 쓸 수 없는 글자가 있다"
+    assert repo.ssh_targets() == {}
+
+
+def test_ssh_address_with_a_port_or_extra_colons_is_422(client, storage_send):
+    storage_send(BASE + 5)
+    for host in ("10.0.5.21:22", "nas01:2222", "a:b:c"):
+        r = client.put("/api/v1/admin/nodes/nas01/ssh", json={"host": host})
+        assert r.status_code == 422, host
+        assert [i["msg"].removeprefix("Value error, ") for i in r.json()["detail"]] == [
+            "주소 형식이 올바르지 않다"
+        ], "화면에 그대로 보인다"

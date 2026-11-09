@@ -15,13 +15,14 @@ GPU0 = fake_gpu_uuid("fake01", 0)
 
 
 @pytest.fixture
-def app(config, repo):
+def app(config, repo, authorize):
     class Clock:
         now = H0 + 5
 
     application = create_app(config, repo, start_scheduler=False)
     application.state.engine.clock = lambda: Clock.now
     application.state.clock = Clock
+    authorize(application, "admin")
     return application
 
 
@@ -201,14 +202,17 @@ def test_history_rejects_bad_queries(client, ten_minutes):
         )
     assert client.get(url, params={"from": 0, "to": 4_102_444_800}).status_code == 200
     assert client.get(url, params={"step": "10m"}).status_code == 422
-    assert client.get("/api/v1/gpus/GPU-nope/history").status_code == 404
-    assert client.get("/api/v1/nodes/nope/history").status_code == 404
+    r = client.get("/api/v1/gpus/GPU-nope/history")
+    assert (r.status_code, r.json()["detail"]) == (404, "GPU 가 없다: GPU-nope")
+    r = client.get("/api/v1/nodes/nope/history")
+    assert (r.status_code, r.json()["detail"]) == (404, "노드가 없다: nope")
     r = client.get("/api/v1/nodes/fake01/history", params={"range": "30d"})
     assert r.status_code == 422
 
 
-def test_history_needs_db(config, registry):
+def test_history_needs_db(config, registry, authorize):
     app = create_app(config, start_scheduler=False, use_db=False, registry=registry)
+    authorize(app, "admin")
     with TestClient(app) as c:
         assert c.get("/api/v1/nodes/fake01/history").status_code == 503
         assert c.get(f"/api/v1/gpus/{GPU0}/history").status_code == 503

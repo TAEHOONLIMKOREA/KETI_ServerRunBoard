@@ -22,6 +22,10 @@ auth:
   # 등록 토큰. 이 토큰으로 보고하는 에이전트는 이름을 미리 등록하지 않아도 참여한다 (서버 재시작 불필요).
   # 처음 본 노드는 DB nodes 표에 한 행으로 남고 Server_1, Server_2 … 이름을 받는다. 운영 전에 꼭 바꾼다
   shared_token: change-me-join-token
+  # 로그인 세션 유지 기간. 마지막 사용부터 session_days(14) 가 지나거나, 로그인부터 session_max_days(30)
+  # 가 지나면 끝난다 (둘 중 이른 쪽). session_max_days 는 session_days 이상이어야 한다. 1~3650 일
+  session_days: 14
+  session_max_days: 30
   node_tokens:
     # 노드별로 다른 토큰을 쓰고 싶을 때. 노드 이름 또는 node_id → 토큰. 평문 또는 'sha256:<hex>' (echo -n TOKEN | sha256sum)
     fake01: dev-token-fake01
@@ -46,3 +50,28 @@ owner:
   label_owner: runboard.owner
   label_project: runboard.project
   label_job: runboard.job
+
+storage:
+  # 스토리지 노드 (스토리지 에이전트, 스토리지 대시보드). 보고 토큰은 auth 의 것을 같이 쓴다
+  display_name_prefix: Storage_        # 처음 본 스토리지 노드의 화면 이름 접두어 (Storage_1, Storage_2 …)
+  # 용량(볼륨·ZFS 풀)이나 inode 의 사용률이 이 이상이면 주의·위험. 사용률은 df 처럼 used/(used+free).
+  # 0 보다 크고 100 이하, usage_warn_pct 가 usage_crit_pct 보다 작아야 한다
+  usage_warn_pct: 85
+  usage_crit_pct: 95
+  disk_temp_warn_c: 55                 # HDD 온도가 이 이상이면 주의
+  ssd_temp_warn_c: 70                  # SSD·NVMe 온도가 이 이상이면 주의 (회전 여부를 모르는 디스크 포함)
+
+terminal:
+  # 대시보드 카드의 터미널 버튼 (웹 SSH). 노드 계정의 비밀번호로만 로그인한다 (개인 키·서버의 SSH 키는 쓰지 않는다).
+  # 관리 화면 '서버(노드)' 탭에서 노드의 호스트 키를 등록해야 열린다. 등록한 키와 다른 키를 내는 서버에는 접속하지 않는다
+  enabled: true
+  connect_timeout_s: 10                # SSH 접속(인증까지)·호스트 키 가져오기 제한 시간(초). 0 보다 크고 120 이하
+  max_per_account: 4                   # 계정 하나가 동시에 여는 터미널 수
+  max_total: 32                        # 서버 전체 동시 터미널 수
+  # 보고된 노드 IP 가 이 안일 때만 접속한다 (호스트명은 풀지 않는다). 172.16.0.0/12 는 Docker 브리지와 겹쳐 기본에서 뺐다.
+  # 관리 화면에서 SSH 주소를 정한 노드는 이 목록을 보지 않는다
+  allowed_networks: [10.0.0.0/8, 192.168.0.0/16]
+  # 터미널을 여는 브라우저의 주소(서버가 본 접속 주소). 서버가 평문 HTTP 라 비밀번호와 입력이 그대로 오가므로
+  # 기본은 내부망만이다. 외부에서도 열려면 "0.0.0.0/0" 과 "::/0" 을 더한다.
+  # 172.16.0.0/12 는 Docker 브리지와 겹쳐 기본에서 뺐다 (컨테이너의 서버가 외부 접속을 브리지 게이트웨이 주소로 볼 수 있다)
+  allowed_clients: [127.0.0.0/8, 10.0.0.0/8, 192.168.0.0/16, "::1/128", "fc00::/7"]

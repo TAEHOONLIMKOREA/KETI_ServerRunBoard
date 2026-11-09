@@ -7,6 +7,8 @@ tick  : 연결 판정 → offline 노드의 세션을 unknown 으로 → 24시�
 공지  : 메모리 사본만 읽는다. overview 는 1초마다 불리므로 DB 를 읽지 않고 그때의 시각으로 기한을 거른다
 
 락 하나로 직렬화한다. 서버 프로세스는 하나다. 집계·보존 정리와 이력 조회는 DB 만 보므로 락 밖에서 한다.
+스토리지 엔진(storage/engine.py)도 이 락을 같이 쓴다. 화면 이름은 두 종류에서 겹치면 안 되므로 서로의 이름을
+other_names 로 본다 (create_app 이 잇는다).
 메모리를 먼저 바꾸고 DB 에 쓴다. 쓰다 실패하면 꺼낸 작업·세션을 tracker 에 돌려주어 다음에 DB 에 쓸 때(tick,
 샘플 저장, 전이가 있는 보고) 함께 다시 쓴다.
 """
@@ -14,6 +16,7 @@ tick  : 연결 판정 → offline 노드의 세션을 unknown 으로 → 24시�
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections import defaultdict
@@ -105,6 +108,9 @@ class Engine:
         self._purge_due = 0.0  # 다음 보존 정리 시각 (엔진 시계)
         # 공지: 기한이 지난 것까지 전부, 배너 순서. restore 와 관리 API 가 DB 에서 다시 읽어 넣는다
         self.notices: list[NoticeEntry] = []
+        # 다른 종류(스토리지) 노드의 이름(화면 이름·식별자·호스트명) → 호스트명. create_app 이 스토리지 엔진의
+        # names 를 잇는다. 락 안에서만 부른다
+        self.other_names: Callable[[], dict[str, str]] = dict
         if registry is None:
             registry = repo.load_registry() if repo is not None else Registry()
         self._apply_registry(registry)
@@ -143,17 +149,17 @@ class Engine:
             self._drop_ignored(report)
             received = self.clock() if received_ts is None else received_ts
             skew = received - report.node.measured_ts
-            skew_flag = abs(skew) > self.th.clock_skew_max_s
+            # NaN 처럼 비교가 안 되는 측정 시각도 오차로 본다 (API 는 422 로 먼저 막는다)
+            skew_flag = not math.isfinite(skew) or abs(skew) > self.th.clock_skew_max_s
             ts = received if skew_flag else report.node.measured_ts
             key = node_key(report.node)
             node = self.state.update(key, report, received, ts, skew, skew_flag)
             if node.display_name is None:
-                # 처음 본 노드: 순번과 화면 이름을 붙인다. 이름은 rename_node 와 같은 규칙으로 다른 노드가
-                # 쓰는 이름을 피한다. 첫 보고는 바로 DB 에 쓰이므로 재시작 뒤에도 남는다
+                # 처음 본 노드: 순번과 화면 이름을 붙인다. 이름은 rename_node 와 같은 규칙으로 다른 노드(스토리지
+                # 포함)가 쓰는 이름을 피한다. 첫 보고는 바로 DB 에 쓰이므로 재시작 뒤에도 남는다
                 node.seq = self.state.next_seq()
-                node.display_name = free_name(
-                    self.cfg.server.display_name_prefix, node.seq, self.state.names_in_use(key)
-                )
+                taken = self.state.names_in_use(key) | set(self.other_names())
+                node.display_name = free_name(self.cfg.server.display_name_prefix, node.seq, taken)
                 log.info(
                     "새 노드 등록: %s (호스트 %s) → %s", key, report.node.name, node.display_name
                 )
@@ -184,8 +190,8 @@ class Engine:
         with self.lock:
             self.notices = ordered
 
-    def rename_node(self, key: str, display_name: str) -> NodeOut | None:
-        """화면 이름은 다른 노드의 화면 이름·식별자·호스트명과 겹치면 안 된다.
+    def rename_node(self, key: str, display_name: str) -> NodeBrief | None:
+        """화면 이름은 다른 노드(스토리지 포함)의 화면 이름·식별자·호스트명과 겹치면 안 된다.
 
         runboard-server nodes 의 <노드> 는 셋 중 어느 것으로도 노드를 가리킨다.
         """
@@ -195,19 +201,19 @@ class Engine:
                 return None
             taken = next(
                 (
-                    n
+                    n.info.name
                     for n in self.state.nodes.values()
                     if n.key != key and display_name in (n.display_name, n.key, n.info.name)
                 ),
                 None,
-            )
+            ) or self.other_names().get(display_name)
             if taken is not None:
-                raise Conflict(f"다른 노드({taken.info.name})가 이미 쓰는 이름이다: {display_name}")
+                raise Conflict(f"다른 노드({taken})가 이미 쓰는 이름이다: {display_name}")
             if self.repo is not None:
                 self.repo.rename_node(key, display_name)
             log.info("노드 %s 이름 변경: %s → %s", key, node.display_name, display_name)
             node.display_name = display_name
-            return self._node_out(node, self.clock())
+            return self._brief(node, self.clock())
 
     def delete_node(self, key: str, now: float | None = None) -> bool:
         """끊긴 노드만 지운다. 열린 세션은 node_removed 로 끝내고, 작업·세션·샘플 이력은 DB 에 남긴다.
@@ -347,6 +353,7 @@ class Engine:
             raw_before=now - keep.raw_days * DAY_S,
             agg_before=now - keep.agg_days * DAY_S,
             sessions_before=now - keep.sessions_days * DAY_S,
+            now=now,
         )
         if any(deleted.values()):
             log.info("보존 기간 정리: %s", ", ".join(f"{t} {n}행" for t, n in deleted.items() if n))
@@ -367,12 +374,18 @@ class Engine:
                 ),
                 workloads=len(self.tracker.open_workloads()),
             )
-            notices = [
+            return OverviewOut(
+                generated_ts=now, summary=summary, nodes=nodes, notices=self.shown_notices(now)
+            )
+
+    def shown_notices(self, now: float) -> list[NoticeOut]:
+        """기한이 지나지 않은 공지, 배너 순서. GPU·스토리지 overview 가 같이 쓴다."""
+        with self.lock:
+            return [
                 NoticeOut(id=n.id, text=n.text, level=n.level, until=n.until)
                 for n in self.notices
                 if n.shown(now)
             ]
-            return OverviewOut(generated_ts=now, summary=summary, nodes=nodes, notices=notices)
 
     def node_view(self, name: str, now: float | None = None) -> NodeOut | None:
         with self.lock:
@@ -382,26 +395,39 @@ class Engine:
             return self._node_out(node, self.clock() if now is None else now)
 
     def node_list(self, now: float | None = None) -> list[NodeBrief]:
-        """관리용 노드 목록. 대시보드와 같은 순서이고 GPU 는 수만 센다."""
+        """관리용 노드 목록 (kind gpu). 대시보드와 같은 순서이고 GPU 는 수만 센다."""
         with self.lock:
             now = self.clock() if now is None else now
-            return [
-                NodeBrief(
-                    key=n.key,
-                    display_name=n.display_name or n.key,
-                    hostname=n.info.name,
-                    node_id=n.info.node_id,
-                    seq=n.seq,
-                    ip=n.info.ip,
-                    gpu_count=len(n.gpus),
-                    conn_status=conn_status(
-                        n.received_ts, now, self.th, n.info.report_interval_s or 0.0
-                    ),
-                    last_received_ts=n.received_ts,
-                    age_s=max(0.0, now - n.received_ts),
-                )
-                for n in self._nodes_in_order()
-            ]
+            return [self._brief(n, now) for n in self._nodes_in_order()]
+
+    def names(self) -> dict[str, str]:
+        """모든 GPU 노드의 이름(화면 이름·식별자·호스트명) → 호스트명. 스토리지 엔진이 이름 겹침을 볼 때
+        부른다 (같은 락 안에서).
+        """
+        return {
+            name: n.info.name
+            for n in self.state.nodes.values()
+            for name in (n.display_name, n.key, n.info.name)
+            if name
+        }
+
+    def has_node(self, key: str) -> bool:
+        with self.lock:
+            return key in self.state.nodes
+
+    def node_brief(self, key: str, now: float | None = None) -> NodeBrief | None:
+        """관리용 목록 한 줄 (ssh_* 는 비어 있다. 관리 API 가 DB 에서 채운다)."""
+        with self.lock:
+            node = self.state.nodes.get(key)
+            if node is None:
+                return None
+            return self._brief(node, self.clock() if now is None else now)
+
+    def node_address(self, key: str) -> tuple[str, str | None] | None:
+        """(화면 이름, 보고된 IP 글자 그대로). 터미널이 접속 주소를 정할 때 쓴다. 모르는 노드면 None."""
+        with self.lock:
+            node = self.state.nodes.get(key)
+            return None if node is None else (node.display_name or key, node.info.ip)
 
     def workloads_view(
         self,
@@ -526,6 +552,21 @@ class Engine:
     def _nodes_in_order(self) -> list[NodeState]:
         """대시보드 순서: 처음 본 순서(seq), 같으면 식별자."""
         return sorted(self.state.nodes.values(), key=lambda n: (n.seq or 0, n.key))
+
+    def _brief(self, n: NodeState, now: float) -> NodeBrief:
+        return NodeBrief(
+            kind="gpu",
+            key=n.key,
+            display_name=n.display_name or n.key,
+            hostname=n.info.name,
+            node_id=n.info.node_id,
+            seq=n.seq,
+            ip=n.info.ip,
+            gpu_count=len(n.gpus),
+            conn_status=conn_status(n.received_ts, now, self.th, n.info.report_interval_s or 0.0),
+            last_received_ts=n.received_ts,
+            age_s=max(0.0, now - n.received_ts),
+        )
 
     def _node_out(self, node: NodeState, now: float) -> NodeOut:
         conn = conn_status(node.received_ts, now, self.th, node.info.report_interval_s or 0.0)

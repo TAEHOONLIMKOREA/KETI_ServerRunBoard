@@ -1,10 +1,14 @@
-"""조회 API (/api/v1). 전부 읽기 전용이다. 이력 조회만 DB 를 읽고 나머지는 엔진의 메모리 상태를 읽는다."""
+"""조회 API (/api/v1). 전부 읽기 전용이다. 이력 조회만 DB 를 읽고 나머지는 엔진의 메모리 상태를 읽는다.
+
+조회는 이용자(user) 이상만 본다 (router 전체에 require_user). healthz 만 로그인 없이 보도록 따로 뺀다.
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from runboard_server import __version__
+from runboard_server.api.accounts import require_user
 from runboard_server.core.engine import Engine
 from runboard_server.core.history import RAW_MAX_S, Range, Step
 from runboard_server.views import (
@@ -18,9 +22,16 @@ from runboard_server.views import (
     WorkloadsOut,
 )
 
-router = APIRouter(prefix="/api/v1", tags=["query"])
+router = APIRouter(prefix="/api/v1", tags=["query"], dependencies=[Depends(require_user)])
+# healthz 는 로그인 없이 본다 (로드밸런서·배포 확인용). 경로는 그대로 /api/v1/healthz
+health_router = APIRouter(prefix="/api/v1", tags=["health"])
 # from·to 로 받는 epoch 초의 범위 (1970 ~ 2100). 터무니없이 큰 값은 bucket_ts(BIGINT) 비교에서 DB 오류가 난다
 _TS_MAX = 4_102_444_800
+
+
+def _not_found(subject: str, key: str) -> HTTPException:
+    """subject 는 조사까지: '노드가', 'GPU 가'."""
+    return HTTPException(status_code=404, detail=f"{subject} 없다: {key}")
 
 
 def _history(request: Request) -> Engine:
@@ -44,7 +55,7 @@ def nodes(request: Request) -> list[NodeOut]:
 def node(name: str, request: Request) -> NodeOut:
     out = request.app.state.engine.node_view(name)
     if out is None:
-        raise HTTPException(status_code=404, detail="node not found")
+        raise _not_found("노드가", name)
     return out
 
 
@@ -53,7 +64,7 @@ def node_history(key: str, request: Request, range: Range = "24h") -> NodeHistor
     """노드 상세 이력 차트용. 24h 는 5분 288점, 7d 는 1시간 168점. GPU 별로 빈 칸 없는 고정 격자다."""
     out = _history(request).node_history(key, range)
     if out is None:
-        raise HTTPException(status_code=404, detail="node not found")
+        raise _not_found("노드가", key)
     return out
 
 
@@ -92,7 +103,7 @@ def gpu_history(
         )
     out = engine.gpu_history(uuid, start, end, step)
     if out is None:
-        raise HTTPException(status_code=404, detail="gpu not found")
+        raise _not_found("GPU 가", uuid)
     return out
 
 
@@ -114,7 +125,7 @@ def workloads(
 def workload(workload_id: str, request: Request) -> WorkloadOut:
     out = request.app.state.engine.workload_view(workload_id)
     if out is None:
-        raise HTTPException(status_code=404, detail="workload not found")
+        raise _not_found("작업이", workload_id)
     return out
 
 
@@ -127,11 +138,11 @@ def users(request: Request) -> UsersOut:
 def user(username: str, request: Request) -> UserDetailOut:
     out = request.app.state.engine.user_view(username)
     if out is None:
-        raise HTTPException(status_code=404, detail="user not found")
+        raise _not_found("사용자가", username)
     return out
 
 
-@router.get("/healthz")
+@health_router.get("/healthz")
 def healthz(request: Request) -> dict:
     engine = request.app.state.engine
     return {"status": "ok", "version": __version__, "nodes": len(engine.state.nodes)}
