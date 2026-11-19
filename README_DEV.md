@@ -1,8 +1,8 @@
 # KETI Server RunBoard 개발·운영 문서
 
-RunBoard 는 연구실 GPU 서버의 GPU 를 누가 어떤 작업으로 쓰고 있는지 한 화면에 보여 주는 대시보드다. GPU 노드마다 도는 에이전트가 GPU 지표·프로세스·실행 계정·컨테이너 정보를 서버로 보내고, 서버가 프로세스를 작업으로 묶고 소유자를 판정해 웹 화면과 API 로 보여 준다. 스토리지 노드의 에이전트는 볼륨·디스크·RAID·ZFS 상태를 보내고, 서버가 건강을 판정해 스토리지 대시보드로 보여 준다. 화면은 관리자가 승인한 계정으로 로그인해서 보고, 노드마다 웹 SSH 터미널을 연다.
+RunBoard 는 연구실 GPU 서버의 GPU 를 누가 어떤 작업으로 쓰고 있는지 한 화면에 보여 주는 대시보드다. GPU 노드마다 도는 에이전트가 GPU 지표·프로세스·실행 계정·컨테이너 정보를 서버로 보내고, 서버가 프로세스를 작업으로 묶고 소유자를 판정해 웹 화면과 API 로 보여 준다. 스토리지 노드의 에이전트는 볼륨·디스크·RAID·ZFS 상태를 보내고, 서버가 건강을 판정해 스토리지 대시보드로 보여 준다. 화면은 관리자가 승인한 계정으로 로그인해서 보고, 계정마다 볼 수 있는 서버는 관리자가 정한 그룹으로 정해진다. 노드마다 웹 SSH 터미널을 연다.
 
-이 문서는 개발자·운영자용이다. 개요와 사용 방법, 주의사항은 [README.md](README.md) 에 있다. 사내용(KETI 내부) 문서이며 2026-11-04 의 코드를 기준으로 지금의 동작만 적는다. 그림은 `docs/img/` 에 있고 다시 그리는 방법은 10장 '그림' 에 있다.
+이 문서는 개발자·운영자용이다. 개요와 사용 방법, 주의사항은 [README.md](README.md) 에 있다. 사내용(KETI 내부) 문서이며 2026-11-18 의 코드를 기준으로 지금의 동작만 적는다. 그림은 `docs/img/` 에 있고 다시 그리는 방법은 10장 '그림' 에 있다.
 
 ## 목차
 
@@ -27,7 +27,7 @@ RunBoard 는 연구실 GPU 서버의 GPU 를 누가 어떤 작업으로 쓰고 �
 | 보고 스키마 | `common/` (`runboard-common`) | GPU 보고(`NodeReport`, `schemas.py`)와 스토리지 보고(`StorageReport`, `storage.py`)의 pydantic 모델. 에이전트는 보내기 전에, 서버는 받은 뒤에 같은 모델로 검증한다 |
 | GPU 에이전트 | `agent_gpu/` (`runboard-agent`) | NVML·`/proc`·Docker 에서 GPU 노드 상태를 모아 서버로 보낸다. Docker 소켓 중계(`runboard-agent docker-proxy`)도 이 패키지다. 파이썬 패키지 이름은 `runboard_agent` 다 |
 | 스토리지 에이전트 | `agent_storage/` (`runboard-storage-agent`) | `/proc`·`/sys`·statvfs 와 smartctl·zpool·du 로 볼륨·디스크·RAID·ZFS 풀·NIC·디렉터리 사용량을 모아 서버로 보낸다 |
-| 서버 | `server/` (`runboard-server`) | FastAPI 프로세스 하나. GPU 보고로 작업·세션을 추적하고 소유자를 판정한다. 스토리지 보고로 건강을 판정하고 5분 이력을 쌓는다. 로그인 계정과 세션(`accounts.py`), 노드 터미널(`terminal/`, asyncssh)도 맡는다. 최신 상태는 메모리에, 샘플·집계·작업·세션·등록 정보·공지·스토리지 이력·계정·터미널 접속 정보는 PostgreSQL 에 둔다 |
+| 서버 | `server/` (`runboard-server`) | FastAPI 프로세스 하나. GPU 보고로 작업·세션을 추적하고 소유자를 판정한다. 스토리지 보고로 건강을 판정하고 5분 이력을 쌓는다. 로그인 계정과 세션(`accounts.py`), 서버별 권한(`access.py`), 노드 터미널(`terminal/`, asyncssh)도 맡는다. 최신 상태는 메모리에, 샘플·집계·작업·세션·등록 정보·공지·스토리지 이력·계정·그룹·터미널 접속 정보는 PostgreSQL 에 둔다 |
 | 웹 | `web/` | React 화면: 로그인, GPU 서버·스토리지 대시보드와 상세, 메뉴얼, 관리, 내 정보, 터미널 창(xterm.js). 빌드 결과를 서버가 `/` 에서 내보낸다 |
 | 배포 | `deploy/` | 서버 compose 파일, 서버 설정 예시, 에이전트 설치 스크립트(`start-agent.sh`·`install-agent.sh`·`start-storage-agent.sh`, 공용 `python-env.sh`) |
 
@@ -57,6 +57,10 @@ RunBoard 는 연구실 GPU 서버의 GPU 를 누가 어떤 작업으로 쓰고 �
 | 건강 | 상태 판정. 스토리지 노드와 그 용량 행·디스크·어레이는 양호·주의·위험, GPU 는 양호·온도 경고·수집 오류 |
 | 계정 | 웹에 로그인하는 계정. 아이디·이름·소속·이메일(선택)과 역할을 DB 에 둔다 |
 | 역할 | 계정의 권한: 대기자(가입한 뒤 승인 전), 이용자, 관리자 |
+| 그룹 | 서버를 함께 보유하는 단위(팀, 과제). 관리자가 만들고 구성원(계정)과 서버(노드)·수준을 정한다. 이용자는 자기 그룹과 '전체' 그룹의 서버만 본다 |
+| '전체' 그룹 | 처음부터 있는 그룹. 승인된 계정 모두가 구성원이다. 모두에게 보일 서버를 넣는다 |
+| 수준 | 그룹이 노드에 갖는 권한. 보기(`view`: 대시보드·상세·이력), 사용(`use`: 보기 + 터미널) |
+| 미배정 | 어느 그룹에도 없는 노드. 관리자만 본다. 처음 보고한 노드는 미배정이다 |
 | 로그인 세션 | 로그인 한 번에 받는 토큰. 요청마다 `Authorization: Session <토큰>` 헤더로 보낸다. GPU 의 세션과 다르다 |
 | 등록 토큰 | 에이전트가 보고할 때 쓰는 공용 토큰(`auth.shared_token`). 로그인과 상관없다 |
 | 터미널 | 노드 카드의 터미널 버튼이 여는 창. 서버를 거쳐 노드에 SSH 로 로그인한다 |
@@ -71,7 +75,7 @@ RunBoard 는 연구실 GPU 서버의 GPU 를 누가 어떤 작업으로 쓰고 �
 3. 스토리지 수집·보고. 스토리지 에이전트는 10초마다 `/proc`·`/sys`·statvfs 로 볼륨·디스크·NIC·md 를 읽고, 워커 스레드가 따로 돌린 smartctl·zpool·du 의 마지막 결과를 붙여 `POST /api/v1/storage/report` 에 보낸다.
 4. 수신. 서버는 에이전트 토큰을 확인하고 메모리의 최신 상태를 바꾼다. GPU 보고에서는 처음 본 프로세스의 유형·소유자를 판정해 작업·세션을 만들고, 연속 두 번의 보고에서 빠진 프로세스의 세션을 끝낸다. 스토리지 보고는 마지막 보고를 통째로 바꾸고 5분 버킷에 더한다.
 5. tick. 10초마다 GPU 다음 스토리지 순으로 돈다. 연결 상태를 판정하고, 비활성화 노드의 세션을 미확인으로 바꾸고, 변경을 저장하고, 5분 집계·보존 정리·닫힌 스토리지 버킷 저장을 한다.
-6. 조회. 브라우저는 로그인해서 받은 토큰을 `Authorization: Session` 헤더로 보낸다 (서버는 토큰의 계정 조회를 5초 캐시한다). GPU 화면은 1초, 스토리지 화면은 5초마다 조회 API 를 부르고, 조회 API 는 메모리만 읽는다. 이력 차트만 1분마다 DB 의 5분 집계·버킷을 읽는다.
+6. 조회. 브라우저는 로그인해서 받은 토큰을 `Authorization: Session` 헤더로 보낸다 (서버는 토큰의 계정 조회를 5초 캐시한다). GPU 화면은 1초, 스토리지 화면은 5초마다 조회 API 를 부르고, 조회 API 는 메모리만 읽는다. 응답에는 그 계정이 볼 수 있는 노드의 것만 담는다 (3장 '서버별 권한'). 이력 차트만 1분마다 DB 의 5분 집계·버킷을 읽는다.
 7. 터미널. 터미널 창은 서버와 WebSocket 을 열고, 서버가 노드에 SSH 로 비밀번호 로그인해 셸을 브라우저와 잇는다. 서버는 관리자가 등록한 호스트 키를 내는 노드에만 접속하고 비밀번호를 저장하지 않는다.
 
 ### 주기와 시간 기준
@@ -418,8 +422,8 @@ GPU 에이전트는 `POST /api/v1/report` 로 노드의 최신 상태 전체를 
 노드 삭제 (서버(노드) 탭, `runboard-server nodes remove`, `DELETE /api/v1/admin/nodes/{key}`):
 
 - 비활성화 노드만 지운다. 정상·지연이면 409 다 (지워도 다음 보고에서 다시 등록되기 때문이다). 에이전트를 먼저 멈춘다.
-- 열린 세션은 `node_removed` 로 끝나고, 메모리 상태와 `nodes`·`gpus` 행, 그 노드의 터미널 접속 정보(`ssh_targets` 의 SSH 주소·호스트 키)를 지운다. 작업·세션 행, 원본 샘플, 5분 집계는 남고 보존 기간이 지나면 지워진다. `gpus` 행이 없으므로 그 GPU 의 이력 조회는 404 `GPU 가 없다: <UUID>` 다.
-- 같은 에이전트가 다시 보고하면 새 노드로 등록된다. 바꿔 두었던 화면 이름과 터미널 접속 정보는 돌아오지 않고 세션은 새로 시작한다. GPU UUID 가 같으면 지우기 전의 이력이 다시 보인다.
+- 열린 세션은 `node_removed` 로 끝나고, 메모리 상태와 `nodes`·`gpus` 행, 그 노드의 터미널 접속 정보(`ssh_targets` 의 SSH 주소·호스트 키)와 그룹 배정(`group_nodes`)을 지운다. 작업·세션 행, 원본 샘플, 5분 집계는 남고 보존 기간이 지나면 지워진다. `gpus` 행이 없으므로 그 GPU 의 이력 조회는 404 `GPU 가 없다: <UUID>` 다.
+- 같은 에이전트가 다시 보고하면 새 노드로 등록된다. 바꿔 두었던 화면 이름, 터미널 접속 정보, 그룹 배정은 돌아오지 않고(미배정으로 시작한다) 세션은 새로 시작한다. GPU UUID 가 같으면 지우기 전의 이력이 다시 보인다.
 
 #### 식별자가 바뀔 때
 
@@ -434,7 +438,7 @@ GPU 에이전트는 `POST /api/v1/report` 로 노드의 최신 상태 전체를 
 
 1. 새 설정으로 에이전트를 다시 시작한다 (`sudo systemctl restart runboard-agent`).
 2. 새 노드가 작업을 이어받으면(서버 로그의 `… 가 이어받는다`) 옛 노드를 지운다 (`runboard-server nodes remove <옛 노드의 화면 이름>`). 두 노드는 호스트명이 같을 수 있으므로 화면 이름으로 지정한다.
-3. 필요하면 새 노드의 화면 이름을 옛 이름으로 바꾼다. 새 노드에는 터미널 접속 정보가 없으므로 SSH 주소(정해 두었다면)와 호스트 키를 다시 정한다 (아래 '터미널').
+3. 필요하면 새 노드의 화면 이름을 옛 이름으로 바꾼다. 새 노드에는 터미널 접속 정보와 그룹 배정이 없으므로 SSH 주소(정해 두었다면)와 호스트 키를 다시 정하고 (아래 '터미널') 그룹에 넣는다 (아래 '서버별 권한'). 그때까지 새 노드는 관리자만 본다.
 
 한 머신에서 GPU 에이전트가 둘 돌면 같은 프로세스를 다른 식별자로 보고한다. 먼저 세션을 연 노드가 계속 가지고 다른 노드는 받지 못하며, 두 카드에 같은 GPU 와 작업이 보인다. 에이전트 하나를 멈춘다.
 
@@ -686,8 +690,8 @@ GPU 의 열린 세션은 이 노드의 세션(실행 중·미확인)에 더해, 
 - 서버가 시작하면 GPU 노드 다음에 `storage_nodes` 의 행 전부를 마지막 보고(`last_report`)로 되살린다. 노드는 비활성화로 시작하고 마지막 값을 그대로 보인다. 열린 버킷은 없다. 로그에 `복원: 스토리지 노드 N (비활성화로 시작)` 이 남는다.
 - 마지막 보고를 지금 스키마로 읽을 수 없으면 `storage_nodes 행 <식별자> 의 마지막 보고를 읽을 수 없다: …` 를 남기고 행의 호스트명·IP·부팅 ID·에이전트 버전만으로 빈 보고를 만든다 (화면 이름과 순번은 남는다). 그것도 안 되면 그 행을 건너뛴다.
 - 복원된 노드의 연결 상태는 DB 의 마지막 수신 시각과 마지막 보고의 보고 주기로 계산한다.
-- 삭제(서버(노드) 탭, `runboard-server nodes remove`, `DELETE /api/v1/admin/nodes/{key}?kind=storage`)는 비활성화 노드만 된다. 보고 중이면 409 `보고 중인 노드는 지울 수 없다. 에이전트를 멈추고 '비활성화' 가 된 뒤에 지운다` 다. 열린 버킷을 먼저 쓰고, 노드 행과 터미널 접속 정보(`ssh_targets`)를 한 트랜잭션에서 지운다. 5분 버킷은 보존 기간까지 남는다.
-- 같은 에이전트가 다시 보고하면 새 `Storage_n` 으로 등록된다. 식별자가 같으면 지우기 전의 이력이 다시 보인다.
+- 삭제(서버(노드) 탭, `runboard-server nodes remove`, `DELETE /api/v1/admin/nodes/{key}?kind=storage`)는 비활성화 노드만 된다. 보고 중이면 409 `보고 중인 노드는 지울 수 없다. 에이전트를 멈추고 '비활성화' 가 된 뒤에 지운다` 다. 열린 버킷을 먼저 쓰고, 노드 행과 터미널 접속 정보(`ssh_targets`)·그룹 배정(`group_nodes`)을 한 트랜잭션에서 지운다. 5분 버킷은 보존 기간까지 남는다.
+- 같은 에이전트가 다시 보고하면 새 `Storage_n` 으로 미배정으로 등록된다. 식별자가 같으면 지우기 전의 이력이 다시 보인다.
 
 ### 로그인과 권한
 
@@ -698,11 +702,11 @@ GPU 의 열린 세션은 이 노드의 세션(실행 중·미확인)에 더해, 
 | 역할 | 값 | API | 웹 |
 |---|---|---|---|
 | 대기자 | `pending` | 내 정보 보기·고치기(`GET`·`PUT /api/v1/auth/me`), 비밀번호 변경, 로그아웃. 나머지는 403 `승인 대기 중인 계정이다` | 어느 주소든 `승인 대기 중` 화면(이름·소속, 로그아웃)만 보인다. 15초마다 계정을 다시 읽어 승인되면 원래 화면이 열린다 |
-| 이용자 | `user` | 대기자의 것과 조회 API 전부(GPU·스토리지·이력), 터미널 | GPU 서버·스토리지 대시보드와 상세, 메뉴얼, 내 정보, 터미널 창. `/admin` 은 `권한이 없습니다.` 를 보인다 |
-| 관리자 | `admin` | 이용자의 것과 관리 API 전부(`/api/v1/admin/…`): 계정, 사용자, 공용 서비스, 노드, SSH 주소·호스트 키, 공지, 등록 토큰 | 헤더의 `관리` 메뉴(대기자가 있으면 그 수가 붙는다), 메뉴얼의 설치 명령에 들어간 실제 등록 토큰, 터미널 창의 `호스트 키 등록` |
+| 이용자 | `user` | 대기자의 것과 조회 API 전부(GPU·스토리지·이력), 터미널. 단, 자기 그룹과 '전체' 그룹에 배정된 노드만 (아래 '서버별 권한') | GPU 서버·스토리지 대시보드와 상세, 메뉴얼, 내 정보, 터미널 창(사용 수준인 노드). `/admin` 은 `권한이 없습니다.` 를 보인다 |
+| 관리자 | `admin` | 이용자의 것과 관리 API 전부(`/api/v1/admin/…`): 계정, 사용자, 공용 서비스, 노드, SSH 주소·호스트 키, 그룹, 공지, 등록 토큰. 모든 노드를 사용 수준으로 본다 | 헤더의 `관리` 메뉴(가입 신청과 미배정 노드가 있으면 그 수가 붙는다), 메뉴얼의 설치 명령에 들어간 실제 등록 토큰, 터미널 창의 `호스트 키 등록` |
 
 - 로그인하지 않았거나 세션이 끝났으면 401 `로그인이 필요하다` 다 (로그인 요청의 401 은 아이디·비밀번호가, 에이전트 보고의 401 은 토큰이 틀렸다는 뜻이다). 관리자가 아닌 계정이 관리 API 를 부르면 403 `관리자만 할 수 있다` 다. 웹은 401 을 받으면 저장한 토큰을 지우고 `/login?next=<지금 주소>` 로 보낸다.
-- 계정은 로그인에만 쓴다. 작업 소유자를 정하는 사용자(위 '등록 정보')와 이어지지 않는다.
+- 관리자는 등록 사용자(위 '등록 정보'. Linux 계정)에 로그인 계정을 이을 수 있다 (`users.account_id`, 계정 하나에 사용자 하나). 소유자 판정에는 쓰지 않고, 내 정보에 보이며 GPU 예약(설계 문서)이 쓴다.
 - CLI 의 `runboard-server nodes` 는 관리자 아이디로 로그인해 같은 세션 헤더를 쓴다 (8장 'runboard-server nodes'). `runboard-server accounts` 는 서버를 거치지 않고 DB 를 직접 고친다 (8장 'runboard-server accounts').
 
 #### 가입과 승인
@@ -754,11 +758,40 @@ GPU 의 열린 세션은 이 노드의 세션(실행 중·미확인)에 더해, 
 - 접속 주소는 서버가 본 주소다 (`X-Forwarded-For` 는 보지 않는다). 내부망 사용자가 DDNS 이름으로 들어오면 모두 공유기 주소 하나로 보일 수 있어 주소별 한도를 넉넉히 두었다.
 - 제한 기록은 메모리에 있어 서버를 다시 시작하면 지워진다. 표마다 키는 10000개까지이고 넘으면 가장 먼저 들어온 키를 버린다.
 
+### 서버별 권한
+
+계정이 볼 수 있는 노드를 그룹으로 정한다 (`server/runboard_server/access.py`, 관리 API 는 `api/admin.py`). 그룹은 서버를 함께 보유하는 단위(팀, 과제)이고 관리자가 관리 화면 `그룹` 탭에서 만든다. 표는 5장 '서버별 권한' 에 있다.
+
+| 계정 | 보는 노드와 수준 |
+|---|---|
+| 관리자 | 모든 노드를 사용 수준으로 본다 (미배정 노드 포함) |
+| 이용자 | 구성원인 그룹과 '전체' 그룹에 배정된 노드. 여러 그룹에 걸치면 높은 수준(사용 > 보기)을 쓴다 |
+| 대기자 | 없다 (조회 API 가 403 이다) |
+
+| 수준 | 되는 것 |
+|---|---|
+| 보기 (`view`) | 대시보드 카드, 노드 상세·스토리지 상세, 이력, 전체 GPU 표의 GPU, 그 노드의 작업·사용자 집계 |
+| 사용 (`use`) | 보기에 더해 터미널 |
+
+- 보지 못하는 노드는 없는 노드와 똑같이 답한다: 노드·이력·작업·GPU 이력·터미널 대상 조회가 404 `노드가 없다: <식별자>`(`작업이 없다`, `GPU 가 없다`) 이고, 목록과 요약(노드·GPU·빈 GPU·작업 수, 스토리지 합계)에서는 빠진다. 사용자 목록에는 등록 사용자가 모두 나오지만 작업·GPU·메모리·노드 수는 보이는 노드의 것만 센다.
+- 노드 응답(`NodeOut`, `StorageNodeOut`)의 `access` 가 그 계정의 수준이다. 웹은 `use` 일 때만 터미널 버튼을 보인다. 보기 수준으로 터미널을 열면 `이 서버의 터미널을 열 권한이 없다` 다 (아래 '터미널').
+- 처음 보고한 노드는 어느 그룹에도 없다 (미배정). 관리자만 보고, 관리자가 그룹에 넣으면 그 구성원에게 보인다. 노드를 지우면 배정도 지워져, 같은 식별자로 다시 등록되는 노드는 미배정으로 시작한다.
+- '전체' 그룹은 처음부터 있고 지우거나 이름을 바꾸지 못한다. 구성원을 따로 두지 않는다 (승인된 계정 모두). 모두에게 보일 서버를 넣는다.
+- 그룹은 DB 가 원본이고 서버가 메모리 사본으로 판정한다. 조회는 1초마다 오므로 요청마다 DB 를 읽지 않는다. 관리 API 가 그룹·구성원·그룹의 서버를 고치거나, 계정·노드를 지우면 사본을 다시 읽고 열린 터미널이 바로 권한을 다시 본다.
+- 계정의 역할은 계정 조회 캐시(5초)를 따른다. 그룹 변경은 다음 요청부터 바로 적용된다.
+
+#### 처음 뜰 때 ('전체' 그룹)
+
+서버는 시작할 때 '전체' 그룹이 없으면 만든다. 그룹이 하나도 없던 DB(서버별 권한이 생기기 전의 DB)면 그때 `nodes`·`storage_nodes` 에 있던 노드를 모두 사용 수준으로 넣는다. 그래서 올린 직후의 화면은 전과 같고, 그 뒤로 처음 보고하는 노드는 미배정이다. 로그에 `서버 권한: '전체' 그룹을 만들었다 (GPU 노드 N개, 스토리지 노드 M개를 사용 수준으로 넣었다)` 가 남는다.
+
+- 빈 DB 면 노드 없는 '전체' 그룹이 생긴다.
+- 그룹이 이미 있는 DB 에서 '전체' 그룹만 없으면(DB 를 손으로 고친 경우) 노드 없이 다시 만든다. 같은 이름의 보통 그룹이 있으면 그 그룹을 '전체' 그룹으로 바꾸고 구성원 행을 지운다.
+
 ### 터미널
 
 ![터미널. 브라우저와 서버는 WebSocket, 서버와 노드는 SSH 다. 서버는 등록한 호스트 키를 내는 노드에만 접속하고 비밀번호는 저장하지 않는다](docs/img/terminal-flow.svg)
 
-노드 카드와 노드 상세의 터미널 버튼은 터미널 창(`/terminal/<종류>/<식별자>`)을 연다. 창은 서버와 WebSocket(`/api/v1/terminal/<종류>/<식별자>/ws`)을 열고, 서버가 노드에 SSH 로 비밀번호 로그인해 로그인 셸(PTY)을 브라우저와 잇는다 (`server/runboard_server/api/terminal.py`, `terminal/`, asyncssh). 이용자와 관리자만 연다. SSH 계정과 비밀번호는 노드의 Linux 계정이고 RunBoard 계정과 상관없다. 창은 7장 '터미널 창', 운영 주의는 9장 '터미널 운영' 에 있다.
+노드 카드와 노드 상세의 터미널 버튼(그 노드에 사용 수준일 때만 보인다)은 터미널 창(`/terminal/<종류>/<식별자>`)을 연다. 창은 서버와 WebSocket(`/api/v1/terminal/<종류>/<식별자>/ws`)을 열고, 서버가 노드에 SSH 로 비밀번호 로그인해 로그인 셸(PTY)을 브라우저와 잇는다 (`server/runboard_server/api/terminal.py`, `terminal/`, asyncssh). 이용자와 관리자만 연다. SSH 계정과 비밀번호는 노드의 Linux 계정이고 RunBoard 계정과 상관없다. 창은 7장 '터미널 창', 운영 주의는 9장 '터미널 운영' 에 있다.
 
 - 비밀번호는 그 접속의 SSH 인증에 한 번 쓰고 저장하지 않는다 (DB·로그에 남지 않는다). 개인 키 인증은 없다. 서버 프로세스의 SSH 키·설정(`~/.ssh`, ssh-agent, Kerberos, X.509 신뢰 목록)은 쓰지 않고, 에이전트·X11 전달도 하지 않는다.
 - 서버가 평문 HTTP 라 브라우저와 서버 사이에서는 비밀번호와 입력이 암호화되지 않는다. 그래서 브라우저 주소는 기본으로 내부망만 받는다 (아래 `allowed_clients`). 서버와 노드 사이는 SSH 다.
@@ -779,6 +812,7 @@ GPU 의 열린 세션은 이 노드의 세션(실행 중·미확인)에 더해, 
 |---|---|
 | `터미널을 쓰지 않도록 설정돼 있다` | `terminal.enabled: false` |
 | `외부망에서는 터미널을 열 수 없다` | 브라우저 주소가 `allowed_clients` 밖이다 |
+| `이 서버의 터미널을 열 권한이 없다` | 그 계정이 이 노드에 보기 수준이다 (위 '서버별 권한'). 보지 못하는 노드는 404 다 |
 | `노드 주소가 없다` | 관리자 주소가 없고 보고된 IP 도 없다 |
 | `보고된 주소를 쓸 수 없다` | 보고된 IP 가 IP 글자가 아니거나 `allowed_networks` 밖이다 |
 | `호스트 키가 등록되지 않았다` | 아래 '호스트 키 등록' 을 하지 않았다 |
@@ -804,8 +838,8 @@ WebSocket 은 바로 받는다 (브라우저가 WebSocket 에 헤더를 붙이�
 | 3 | 첫 메시지를 기다리는 소켓 수: 전체 16개, 브라우저 주소마다 4개 | 4403 `터미널을 더 열 수 없다` |
 | 4 | 첫 메시지(`connect`)가 10초 안에 온다. 형식이 맞다 | 4400 `접속 정보가 오지 않았다`, 4400 `잘못된 메시지다` |
 | 5 | 메시지의 로그인 세션 | 4401 `로그인이 필요하다`, 대기자면 4403 `승인 대기 중인 계정이다` |
-| 6 | 노드 | 4404 `노드가 없다: <식별자>` |
-| 7 | 열 수 있는가 (위 '접속 주소와 브라우저 주소') | 4403, 그 까닭 |
+| 6 | 노드. 그 계정이 보지 못하는 노드도 없는 노드와 같다 | 4404 `노드가 없다: <식별자>` |
+| 7 | 열 수 있는가 (위 '접속 주소와 브라우저 주소'. 사용 수준인가 포함) | 4403, 그 까닭 |
 | 8 | 동시 터미널 수, SSH 인증 실패 수 (아래 '터미널 제한') | 4403 |
 | 9 | SSH 접속 | 4403 호스트 키 불일치, 4400 `SSH 계정에 쓸 수 없는 글자가 있다`, 1011 `인증에 실패했다`·`연결할 수 없다`·`셸을 열 수 없다` |
 
@@ -831,7 +865,7 @@ WebSocket 은 바로 받는다 (브라우저가 WebSocket 에 헤더를 붙이�
 
 #### 로그인이 끝나면
 
-열린 터미널은 30초마다 로그인 세션을 다시 보고, 계정 서비스가 알리는 일(아래 표)에는 바로 다시 본다. 다시 볼 때 DB 오류가 나면 닫지 않고 다음에 다시 본다.
+열린 터미널은 30초마다 로그인 세션과 그 노드의 권한을 다시 보고, 계정 서비스가 알리는 일과 관리 API 의 권한 변경(아래 표)에는 바로 다시 본다. 다시 볼 때 DB 오류가 나면 닫지 않고 다음에 다시 본다.
 
 | 일 | 열린 터미널 |
 |---|---|
@@ -839,7 +873,8 @@ WebSocket 은 바로 받는다 (브라우저가 WebSocket 에 헤더를 붙이�
 | 세션 만료 | 늦어도 다음 다시 보기(30초)에 닫는다 (4401) |
 | 비밀번호 변경 (내 정보) | 다른 세션으로 연 터미널을 닫는다. 바꾼 세션의 터미널은 남는다 |
 | 관리자의 비밀번호 재설정, 계정 삭제 | 그 계정의 터미널을 모두 닫는다 (4401) |
-| 역할 변경 | 대기자가 되면 닫는다 (4403 `로그인이 끝났다`). 이용자·관리자 사이는 그대로다 |
+| 역할 변경 | 대기자가 되면 닫는다 (4403 `로그인이 끝났다`). 관리자에서 이용자가 되면 아래 권한 규칙을 따른다 |
+| 권한 변경 (그룹·구성원·그룹의 서버를 고치거나 그룹·노드를 지움) | 그 노드에 사용 수준이 아니게 된 터미널을 바로 닫는다 (4403 `이 서버의 터미널 권한이 없어졌다`) |
 | CLI(`runboard-server accounts`)로 DB 를 고친 것 | 알림이 없어 다음 다시 보기에 닫는다 (조회 캐시를 더해 늦어도 35초) |
 
 #### 터미널 로그
@@ -870,7 +905,7 @@ WebSocket 은 바로 받는다 (브라우저가 WebSocket 에 헤더를 붙이�
 
 - 서버가 시작할 때 밀린 집계 다음에 한 번, 그 뒤로는 1시간마다 한다. 지운 행이 있으면 `보존 기간 정리: <표> N행, …` 이 로그에 남는다.
 - 집계가 먼저이므로 지우기 전의 원본도 5분 행으로 남는다. 노드 상세의 이력(24시간·7일)은 `agg_days` 까지 남고, GPU 이력 API 의 `raw` 조회는 원본이 남은 기간만 된다.
-- `nodes`, `gpus`, `storage_nodes`, `ssh_targets`, `users`, `services`, `notices`, `accounts`, 열린 작업·세션은 지우지 않는다. 디스크 크기는 5장 '쌓이는 양과 디스크' 에 있다.
+- `nodes`, `gpus`, `storage_nodes`, `ssh_targets`, `users`, `services`, `notices`, `accounts`, `groups`, `group_members`, `group_nodes`, 열린 작업·세션은 지우지 않는다. 디스크 크기는 5장 '쌓이는 양과 디스크' 에 있다.
 
 ### 재시작과 복원
 
@@ -881,6 +916,7 @@ WebSocket 은 바로 받는다 (브라우저가 WebSocket 에 헤더를 붙이�
 | 등록 정보, 공지 | 사용자(색 순서), 공용 서비스(`id` 순), 공지 전부 |
 | 스토리지 노드 (`storage_nodes` 전부) | 마지막 보고의 값, 화면 이름·순번·마지막 수신 시각. 비활성화로 시작하고 열린 5분 버킷은 없다 (위 '스토리지 복원과 삭제') |
 | 계정, 로그인 세션, 터미널 접속 정보 | 그때그때 DB 에서 읽으므로 복원할 것이 없다. 로그인은 재시작 뒤에도 이어진다 |
+| 그룹 (`groups`·`group_members`·`group_nodes`) | 시작할 때 전부 읽어 권한 사본을 만든다. '전체' 그룹이 없으면 먼저 만든다 (위 '서버별 권한') |
 
 - 로그에 `복원: 노드 N (비활성화로 시작), 열린 작업 N, 세션 N (모두 미확인으로 시작), 공지 N` 이 남고, 이어서 밀린 집계와 보존 정리를 한 뒤 스토리지 노드를 복원한다 (`복원: 스토리지 노드 N (비활성화로 시작)`). 밀린 집계·보존 정리가 실패하면 `시작 때 이력 집계·보존 정리 실패. tick 에서 다시 한다` 를 남기고 그대로 뜬다.
 - 노드의 다음 보고가 오면 같은 키의 세션은 실행 중으로 돌아오고, 보고에 없는 세션은 `lost_while_offline`, 부팅 ID 가 바뀌었으면 `node_rebooted` 로 끝난다. 돌아오지 않는 노드의 미확인 세션은 24시간 뒤 끝난다.
@@ -893,7 +929,7 @@ WebSocket 은 바로 받는다 (브라우저가 WebSocket 에 헤더를 붙이�
 
 ![설정 파일과 우선순위. 서버는 runboard.yaml 과 settings.ini, GPU 에이전트는 agent.toml, 스토리지 에이전트는 storage-agent.toml](docs/img/config-precedence.svg)
 
-서버는 파일 둘을 읽는다. `runboard.yaml` 에는 실행 설정·토큰·로그인 유지 기간·임계값·소유자 판정 규칙·스토리지 판정 기준·터미널 설정을, `settings.ini` 에는 DB 접속 정보만 둔다. 계정, 사용자·공용 서비스, 공지, 터미널 접속 정보(SSH 주소·호스트 키)는 DB 에 있다. 두 파일은 시작할 때 한 번 읽으므로 바꾸면 서버를 다시 시작한다. `runboard-server accounts`(8장)도 같은 두 파일을 같은 규칙으로 읽는다. 레포 루트의 `settings.ini` 와 `deploy/runboard.yaml` 은 git(`.gitignore`)과 서버 이미지(`.dockerignore`)에서 빠진다.
+서버는 파일 둘을 읽는다. `runboard.yaml` 에는 실행 설정·토큰·로그인 유지 기간·임계값·소유자 판정 규칙·스토리지 판정 기준·터미널 설정을, `settings.ini` 에는 DB 접속 정보만 둔다. 계정, 사용자·공용 서비스, 공지, 그룹(서버별 권한), 터미널 접속 정보(SSH 주소·호스트 키)는 DB 에 있다. 두 파일은 시작할 때 한 번 읽으므로 바꾸면 서버를 다시 시작한다. `runboard-server accounts`(8장)도 같은 두 파일을 같은 규칙으로 읽는다. 레포 루트의 `settings.ini` 와 `deploy/runboard.yaml` 은 git(`.gitignore`)과 서버 이미지(`.dockerignore`)에서 빠진다.
 
 ### runboard.yaml
 
@@ -1100,7 +1136,7 @@ GPU 에이전트는 노드 이름·식별자 형식을 시작할 때 보지 않�
 
 PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch 초 실수(`DOUBLE PRECISION`)이고 5분 구간 시작(`bucket_ts`)만 정수(`BIGINT`)다. 스토리지의 바이트 수도 `BIGINT` 다.
 
-![표 15개와 관계. 실선은 외래 키, 점선은 외래 키가 아닌 문자열 참조](docs/img/db-schema.svg)
+![표 15개와 관계. 실선은 외래 키, 점선은 외래 키가 아닌 문자열 참조. 서버별 권한의 표 셋(groups·group_members·group_nodes)과 users.account_id 는 그림에 없다 (아래 '서버별 권한')](docs/img/db-schema.svg)
 
 | 표 | 기본 키 | 인덱스·제약 | 비고 |
 |---|---|---|---|
@@ -1114,15 +1150,18 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 | `storage_capacity_samples` | `(node, bucket_ts, cap_id)` | `bucket_ts` | 용량 행의 5분 구간 |
 | `storage_io_samples` | `(node, bucket_ts)` | `bucket_ts` | 스토리지 노드 속도의 5분 구간 |
 | `ssh_targets` | `(kind, key)` | | 터미널 접속 정보 |
-| `users` | `username` | | 별칭은 JSON 목록 |
+| `users` | `username` | `account_id` (유일, NULL 은 여럿) | 별칭은 JSON 목록. `account_id` → `accounts.id`, `ON DELETE SET NULL` |
 | `services` | `id` | `name` UNIQUE | `owner` → `users.username`, `ON DELETE SET NULL` |
 | `notices` | `id` | | |
 | `accounts` | `id` | `login_id` UNIQUE | 로그인 계정 |
 | `auth_sessions` | `token_hash` | `account_id`, `expires_ts` | `account_id` → `accounts.id`, `ON DELETE CASCADE` |
+| `groups` | `id` | `name` UNIQUE | 그룹. `builtin` 은 '전체' 그룹 하나뿐이다 |
+| `group_members` | `(group_id, account_id)` | `account_id` | 그룹·계정을 지우면 함께 지워진다 (`ON DELETE CASCADE`) |
+| `group_nodes` | `(group_id, kind, node_key)` | `(kind, node_key)` | 그룹을 지우면 함께 지워진다. 노드는 문자열 참조다 |
 
 - `uq_session_open_key` 는 `UNIQUE (gpu_uuid, boot_id, pid, proc_start_ts) WHERE status <> 'ended'` 다. 같은 프로세스에 열린 세션은 하나뿐이고, 끝난 세션은 같은 키가 여럿일 수 있다. 서버는 메모리에서도 같은 규칙을 지키고, 저장은 끝난 세션을 새 세션보다 먼저 쓴다 (3장 '작업과 세션' 의 저장 시점).
-- `gpu_samples`·`gpu_samples_5m` 의 `gpu_uuid`, `workloads`·`gpu_sessions` 의 `node`, `workloads.owner`, `storage_capacity_samples`·`storage_io_samples` 의 `node`, `ssh_targets` 의 `(kind, key)` 는 외래 키가 아닌 문자열이다. 그래서 노드나 사용자를 지워도 이력은 남는다. `ssh_targets` 행은 서버가 노드를 지울 때 같은 트랜잭션에서 지운다.
-- 계정(`accounts`)과 등록 사용자(`users`)는 서로 잇지 않는다. 계정은 로그인과 권한에, 사용자는 작업 소유자 판정과 색에 쓴다.
+- `gpu_samples`·`gpu_samples_5m` 의 `gpu_uuid`, `workloads`·`gpu_sessions` 의 `node`, `workloads.owner`, `storage_capacity_samples`·`storage_io_samples` 의 `node`, `ssh_targets` 의 `(kind, key)`, `group_nodes` 의 `(kind, node_key)` 는 외래 키가 아닌 문자열이다. 그래서 노드나 사용자를 지워도 이력은 남는다. `ssh_targets`·`group_nodes` 행은 서버가 노드를 지울 때 같은 트랜잭션에서 지운다.
+- 계정(`accounts`)은 로그인과 권한에, 등록 사용자(`users`)는 작업 소유자 판정과 색에 쓴다. 관리자가 사용자에 계정을 이으면 `users.account_id` 에 둔다 (소유자 판정에는 쓰지 않는다).
 
 ### 계정과 세션
 
@@ -1150,6 +1189,25 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 
 - 세션은 계정마다 10개까지다. 넘으면 로그인할 때 오래된 것부터 지운다. 로그아웃, 비밀번호 변경(쓰던 세션만 남긴다)·재설정, 계정 삭제 때도 지운다.
 - 만료된 행은 그 세션을 쓰려 할 때와 보존 정리(1시간마다) 때 지운다.
+
+### 서버별 권한
+
+`groups`:
+
+| 열 | 형식 | 뜻 |
+|---|---|---|
+| `id` | 정수, 자동 증가 | 그룹 번호. 관리 API 경로(`/api/v1/admin/groups/{id}`)에 쓴다 |
+| `name` | 64자, UNIQUE | 이름. 관리 API 는 대소문자를 가리지 않고 겹치지 않게 본다 |
+| `note` | 200자 | 메모. 없으면 NULL |
+| `builtin` | 참·거짓 | '전체' 그룹이면 참. 승인된 계정 모두가 구성원이라 `group_members` 행을 두지 않는다 |
+| `created_ts` | 실수 | 만든 시각 |
+
+`group_members`: `group_id`, `account_id`, `added_ts`(넣은 시각), `added_by`(넣은 관리자의 아이디, 32자).
+
+`group_nodes`: `group_id`, `kind`(`gpu`·`storage`), `node_key`(식별자, 64자), `level`(`view`·`use`), `added_ts`, `added_by`. 수준만 바꾸면 `added_ts` 는 그대로다.
+
+- 손으로 고쳐 `kind`·`level` 이 틀린 `group_nodes` 행은 읽을 때 경고(`group_nodes 행을 건너뛴다 …`)를 남기고 건너뛴다.
+- 사용자의 로그인 계정 연결은 `users.account_id` 다. 계정을 지우면 NULL 이 된다.
 
 ### 스토리지 표
 
@@ -1204,6 +1262,7 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 ### 스키마 적용
 
 - Alembic 은 쓰지 않는다. 서버가 시작할 때 `Base.metadata.create_all` 로 없는 표를 만들고, 이어서 `Repository._migrate` 가 빠진 열(`nodes.hostname`, `nodes.display_name`, `nodes.seq`, `gpu_samples.occupied`)과 인덱스를 더하고, 옛 `uq_session_key` 유일 제약과 `account_mappings` 표가 있으면 지운다. 따로 실행할 마이그레이션 명령은 없다. `runboard-server accounts` 도 DB 에 붙을 때 같은 일을 한다.
+- 서버별 권한의 표 셋(`groups`, `group_members`, `group_nodes`)도 `create_all` 이 만들고, `users.account_id` 는 `_ADDED_COLUMNS` 가 `ADD COLUMN … REFERENCES accounts(id) ON DELETE SET NULL` 로 더하며 유일 인덱스 `uq_users_account` 는 인덱스 확인 단계가 만든다. 처음 뜰 때의 '전체' 그룹은 3장 '서버별 권한' 에 있다.
 - 로그인·스토리지·터미널의 표 6개(`accounts`, `auth_sessions`, `storage_nodes`, `storage_capacity_samples`, `storage_io_samples`, `ssh_targets`)는 `create_all` 이 인덱스·외래 키와 함께 만든다. 기존 표는 바꾸지 않는다. 이 기능들이 없던 버전의 DB 로 올려 확인했다: 표 6개만 생기고 노드 이름·순번, 열린 작업·세션, 등록 정보·공지, 이력이 그대로 이어진다. 이전 버전으로 되돌려도 새 표는 무시된다.
 - 올린 직후에는 계정이 없다. 가입한 계정을 올려 줄 관리자가 없으므로 첫 관리자를 만든다 (9장 '첫 관리자').
 - 열 형식을 바꾸거나 열을 지우는 일은 하지 않는다. 그런 변경은 손으로 한다. DB 계정에는 표와 인덱스를 만들 권한이 있어야 한다.
@@ -1219,7 +1278,7 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 | `storage_capacity_samples` | 보고가 오는 동안 용량 행(볼륨·ZFS 풀)마다 5분에 한 행 (하루 288행) | 90일 (`agg_days`) |
 | `storage_io_samples` | 보고가 오는 동안 스토리지 노드마다 5분에 한 행 (하루 288행) | 90일 (`agg_days`) |
 | `auth_sessions` | 로그인마다 한 행. 계정마다 10개까지 | 만료되면 지운다 |
-| `nodes`, `gpus`, `storage_nodes`, `ssh_targets`, `users`, `services`, `notices`, `accounts` | 하나마다 한 행 | 지울 때까지 |
+| `nodes`, `gpus`, `storage_nodes`, `ssh_targets`, `users`, `services`, `notices`, `accounts`, `groups`, `group_members`, `group_nodes` | 하나마다 한 행 | 지울 때까지 |
 
 - 용량 행이 4개인 스토리지 노드 하나는 90일 동안 `storage_capacity_samples` 103,680행, `storage_io_samples` 25,920행을 쌓는다. `storage_nodes.last_report` 는 노드마다 마지막 보고 하나를 덮어쓴다 (가짜 수집기의 보고로 6 KB 쯤).
 
@@ -1236,7 +1295,7 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 |---|---|
 | 없음 | `POST /report`, `POST /storage/report` (에이전트 토큰), `GET /healthz`, `POST /auth/signup`, `POST /auth/login`, `POST /auth/logout` |
 | 로그인 (대기자 포함) | `GET /auth/me`, `PUT /auth/me`, `PUT /auth/me/password` |
-| 이용자 이상 | 조회, 이력, 스토리지, `GET /terminal/{kind}/{key}`, 터미널 WebSocket (세션 토큰은 헤더 대신 첫 메시지로 받는다) |
+| 이용자 이상 | 조회, 이력, 스토리지, `GET /terminal/{kind}/{key}`, 터미널 WebSocket (세션 토큰은 헤더 대신 첫 메시지로 받는다). 그 계정이 볼 수 있는 노드의 것만 담는다 (3장 '서버별 권한') |
 | 관리자 | `/admin/` 아래 전부 |
 
 - 웹 파일과 FastAPI 의 `/docs`, `/redoc`, `/openapi.json` 은 로그인 없이 열린다. 역할과 세션은 3장 '로그인과 권한'.
@@ -1249,7 +1308,7 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 | 200, 201, 204 | 성공, 만듦, 본문 없음 |
 | 401 | 세션이 없거나 끝났다 (`로그인이 필요하다`). 로그인 요청에서는 아이디·비밀번호가 맞지 않다는 뜻이고, 보고에서는 토큰이 맞지 않다는 뜻이다 (`invalid node token`) |
 | 403 | 역할이 모자라다. 대기자 (`승인 대기 중인 계정이다`), 관리자가 아니다 (`관리자만 할 수 있다`) |
-| 404 | 대상이 없다 (`노드가 없다: <식별자>` 꼴) |
+| 404 | 대상이 없거나 그 계정이 보지 못하는 노드의 것이다 (`노드가 없다: <식별자>` 꼴. 둘은 같은 답이다) |
 | 409 | 지금 상태와 맞지 않는다 (이미 있는 이름·아이디, 보고 중인 노드 삭제, 두 종류에 같은 식별자, 마지막 관리자, 대기자가 너무 많다, 동시에 고쳐 생긴 제약 위반) |
 | 413 | 요청 본문이 한도를 넘었다 (`요청 본문이 너무 크다`) |
 | 422 | 입력 검증 실패, DB 가 받지 않는 값(NUL 같은 제어 문자), 보고의 NaN·Infinity, 현재 비밀번호가 맞지 않다 |
@@ -1275,7 +1334,7 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 | `POST /api/v1/auth/signup` | 없음 | `login_id`, `password`, `name`, `affiliation`, `email`(선택) | 201 `{"account": <계정>, "token": "<세션 토큰>"}`. 대기자로 만들고 바로 로그인한다 | 409 `이미 쓰는 아이디다: <아이디>`, 409 `가입 신청이 너무 많다`, 422, 429 |
 | `POST /api/v1/auth/login` | 없음 | `login_id`, `password` | 200 위와 같다. 대기자도 로그인한다 | 401 `아이디 또는 비밀번호가 맞지 않다`, 422, 429 |
 | `POST /api/v1/auth/logout` | 없음 | | 204. 헤더의 세션을 지우고 그 세션으로 연 터미널을 닫는다. 세션이 없거나 맞지 않아도 204 | |
-| `GET /api/v1/auth/me` | 로그인 | | 200 계정과 `pending_count` (관리자에게만 대기자 수, 아니면 null) | 401 |
+| `GET /api/v1/auth/me` | 로그인 | | 200 계정과 `pending_count`·`unassigned_count`(관리자에게만 대기자 수·미배정 노드 수, 아니면 null), `groups`(든 그룹 `id`·`name`, '전체' 는 빼고), `linked_user`(연결된 사용자 `username`·`display_name`, 없으면 null) | 401 |
 | `PUT /api/v1/auth/me` | 로그인 | `name`, `affiliation`, `email`(선택) | 200 위와 같다 | 401, 422 |
 | `PUT /api/v1/auth/me/password` | 로그인 | `current_password`, `new_password` | 204. 쓰던 세션만 남기고 그 계정의 다른 세션을 지운다 | 401, 422 `현재 비밀번호가 맞지 않다`·새 비밀번호 규칙, 429 |
 
@@ -1332,7 +1391,7 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 
 ### 조회
 
-전부 읽기 전용이고 메모리만 읽는다. 이용자 이상만 본다 (세션이 없으면 401, 대기자는 403). `GET /api/v1/healthz` 만 로그인 없이 본다.
+전부 읽기 전용이고 메모리만 읽는다. 이용자 이상만 본다 (세션이 없으면 401, 대기자는 403). `GET /api/v1/healthz` 만 로그인 없이 본다. 응답에는 그 계정이 볼 수 있는 노드의 것만 담고, 보지 못하는 노드·작업·GPU 는 없는 것과 같은 404 다 (3장 '서버별 권한').
 
 | 메서드·경로 | 매개변수 | 응답 |
 |---|---|---|
@@ -1347,7 +1406,7 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 
 | 모델 | 필드 |
 |---|---|
-| 노드 (`NodeOut`) | `key`, `display_name`, `hostname`, `node_id`, `ip`, `conn_status`, `last_received_ts`, `last_measured_ts`, `age_s`, `report_interval_s`, `boot_id`, `driver_version`, `cuda_version`, `agent_version`, `cpu_percent`, `mem_used_mb`, `mem_total_mb`, `clock_skew_s`, `clock_skew_flag`, `errors`, `gpu_count`, `free_gpu_count`, `gpus` |
+| 노드 (`NodeOut`) | `key`, `display_name`, `hostname`, `node_id`, `ip`, `conn_status`, `last_received_ts`, `last_measured_ts`, `age_s`, `report_interval_s`, `boot_id`, `driver_version`, `cuda_version`, `agent_version`, `cpu_percent`, `mem_used_mb`, `mem_total_mb`, `clock_skew_s`, `clock_skew_flag`, `errors`, `gpu_count`, `free_gpu_count`, `gpus`, `access`(이 계정의 수준 `view`·`use`) |
 | GPU (`GpuOut`) | `index`, `uuid`, `name`, `mem_total_mb`, `mem_used_mb`, `util_gpu`, `util_mem`, `temp_c`, `power_w`, `power_limit_w`, `mig_enabled`, `occupancy`, `activity`, `health`, `color`, `badges`, `workloads` |
 | GPU 위 작업 (`WorkloadOnGpu`) | `workload_id`, `name`, `type`, `owner`, `owner_display`, `owner_source`, `owner_slot`(색 번호 0~7 또는 null), `service_name`, `project`, `status`, `started_ts`, `elapsed_s`, `mem_used_mb`, `util_sm`, `gpu_count`, `pids`, `exec_username`, `container_name`, `cmdline` |
 | 작업 (`WorkloadOut`) | `id`, `key`, `node`, `node_display`, `type`, `name`, `owner`, `owner_display`, `owner_source`, `service_name`, `project`, `job`, `container_id`, `container_name`, `image`, `status`, `first_seen`, `last_seen`, `started_ts`, `elapsed_s`, `gpu_uuids`, `gpu_indexes`, `sessions` |
@@ -1373,7 +1432,7 @@ DB 를 읽는다. 이용자 이상만 본다.
 
 ### 스토리지
 
-스토리지 노드의 조회 API 다. 이용자 이상만 본다. 이력만 DB 를 읽고 나머지는 메모리를 읽는다. 보고 수신은 위 '보고', 건강·뱃지·용량 행의 판정은 3장 '스토리지 노드' 에 있다.
+스토리지 노드의 조회 API 다. 이용자 이상만 보고, 그 계정이 볼 수 있는 노드만 담는다 (요약도 그 노드만 센다). 이력만 DB 를 읽고 나머지는 메모리를 읽는다. 보고 수신은 위 '보고', 건강·뱃지·용량 행의 판정은 3장 '스토리지 노드' 에 있다.
 
 | 메서드·경로 | 매개변수 | 응답 |
 |---|---|---|
@@ -1384,7 +1443,7 @@ DB 를 읽는다. 이용자 이상만 본다.
 | 모델 | 필드 |
 |---|---|
 | 요약 (`StorageSummary`) | `nodes`, `nodes_offline`, `nodes_warn`, `nodes_crit`, `size_bytes`, `used_bytes`, `free_bytes`. 비활성화 노드도 마지막 값으로 센다 |
-| 노드 (`StorageNodeOut`) | `kind`(늘 `storage`), `key`, `display_name`, `hostname`, `node_id`, `ip`, `conn_status`, `last_received_ts`, `last_measured_ts`, `age_s`, `report_interval_s`, `clock_skew_s`, `clock_skew_flag`, `boot_id`, `agent_version`, `os`, `kernel`, `uptime_s`, `cpu_percent`, `load_1m`, `mem_used_mb`, `mem_total_mb`, `size_bytes`·`used_bytes`·`free_bytes`(용량 행 합계), `used_pct`, `read_bps`·`write_bps`(디스크 합), `rx_bps`·`tx_bps`(NIC 합), `health`, `badges`, `errors`, `capacity`, `volumes`, `disks`, `arrays`, `nets`, `dirs` |
+| 노드 (`StorageNodeOut`) | `kind`(늘 `storage`), `key`, `display_name`, `hostname`, `node_id`, `ip`, `conn_status`, `last_received_ts`, `last_measured_ts`, `age_s`, `report_interval_s`, `clock_skew_s`, `clock_skew_flag`, `boot_id`, `agent_version`, `os`, `kernel`, `uptime_s`, `cpu_percent`, `load_1m`, `mem_used_mb`, `mem_total_mb`, `size_bytes`·`used_bytes`·`free_bytes`(용량 행 합계), `used_pct`, `read_bps`·`write_bps`(디스크 합), `rx_bps`·`tx_bps`(NIC 합), `health`, `badges`, `errors`, `capacity`, `volumes`, `disks`, `arrays`, `nets`, `dirs`, `access`(이 계정의 수준) |
 | 용량 행 (`StorageCapacityOut`) | `id`(볼륨은 마운트 위치, ZFS 풀은 `zfs:<풀>`), `label`(마운트 위치 또는 풀 이름), `kind`(`volume`·`zfs_pool`), `device`, `fstype`, `used_bytes`, `free_bytes`, `size_bytes`(used + free), `used_pct`, `inodes_pct`(볼륨만), `readonly`, `health` |
 | 볼륨 (`StorageVolumeOut`) | `VolumeReport` 에 `used_pct`, `inodes_pct`, `health` 를 더한 것 |
 | 디스크·어레이 (`StorageDiskOut`, `StorageArrayOut`) | `DiskReport`·`ArrayReport` 에 `health` 를 더한 것. 어레이의 `level` 은 RAID 수준 그대로다 |
@@ -1403,7 +1462,7 @@ DB 를 읽는다. 이용자 이상만 본다.
 
 | 메서드·경로 | 응답 |
 |---|---|
-| `GET /api/v1/terminal/{kind}/{key}` | 200 접속 대상 `kind`, `key`, `display_name`, `host`, `port`, `fingerprint`, `available`, `reason`. 404 `노드가 없다: <key>` |
+| `GET /api/v1/terminal/{kind}/{key}` | 200 접속 대상 `kind`, `key`, `display_name`, `host`, `port`, `fingerprint`, `available`, `reason`. 404 `노드가 없다: <key>` (보지 못하는 노드도). 보기 수준이면 `available` false, `reason` `이 서버의 터미널을 열 권한이 없다` |
 | `GET /api/v1/terminal/{kind}/{key}/ws` (WebSocket) | 노드의 로그인 셸(PTY)과 잇는다 |
 
 - `kind` 는 `gpu`·`storage` 다. 다른 값은 404 (WebSocket 은 4404)다.
@@ -1482,6 +1541,7 @@ WebSocket 주소는 `ws://<서버>:55400/api/v1/terminal/<kind>/<key>/ws` 다. �
 | `GET /users` | | 200 사용자 목록 (색 순서) | |
 | `POST /users` | `username`, `display_name`, `email`, `slack_id`, `aliases` | 201 사용자 | 409 이미 있는 이름·별칭, 422 |
 | `PUT /users/{username}` | `display_name`, `email`, `slack_id`, `aliases` | 200 사용자 | 404, 409, 422 |
+| `PUT /users/{username}/account` | `{"account_id": <계정 번호 또는 null>}` | 200 사용자. null 이면 연결을 끊는다 | 404, 409 `<사용자> 사용자에 이미 연결된 계정이다`, 422 `없는 계정이다: <번호>` |
 | `DELETE /users/{username}` | | 204 | 404 |
 | `PUT /user-order` | `{"usernames": [<사용자 전체를 새 순서로>]}` | 200 사용자 목록 | 409 목록이 지금 사용자 전체와 다르다 |
 | `GET /services` | | 200 서비스 목록 (`id` 순 = 매칭 순서) | |
@@ -1498,15 +1558,24 @@ WebSocket 주소는 `ws://<서버>:55400/api/v1/terminal/<kind>/<key>/ws` 다. �
 | `PUT /nodes/{key}/ssh` | `{"host": <주소 또는 null>, "port": <포트 또는 null>}` | 200 노드 요약 | 404, 422 |
 | `POST /nodes/{key}/ssh-key` | | 200 노드 요약 (`ssh_fingerprint` 에 등록한 지문) | 404, 502 `호스트 키를 가져오지 못했다: <사유>` |
 | `DELETE /nodes/{key}/ssh-key` | | 204 | 404 |
+| `GET /groups` | | 200 그룹 목록. '전체' 그룹이 먼저, 그다음 이름 순 | |
+| `POST /groups` | `name`, `note` | 201 그룹 | 409 같은 이름(대소문자 무시), 422 |
+| `PUT /groups/{id}` | `name`, `note` | 200 그룹 | 404, 409 같은 이름·'전체' 그룹의 이름 변경, 422 |
+| `DELETE /groups/{id}` | | 204. 구성원과 노드 배정도 지운다 | 404, 409 `'전체' 그룹은 지울 수 없다` |
+| `PUT /groups/{id}/members` | `{"account_ids": [<계정 번호>…]}` (구성원 전부) | 200 그룹 | 404, 409 '전체' 그룹, 422 `없는 계정이다: <번호>` |
+| `PUT /groups/{id}/nodes` | `{"nodes": [{"kind", "key", "level"}…]}` (노드 전부와 수준) | 200 그룹 | 404, 422 `노드가 없다: <식별자>`·같은 노드 두 번·틀린 수준 |
 | `GET /agent-token` | | 200 `{"token": "<등록 토큰>"}`. 등록 토큰이 없으면 `null` | |
 
-- 노드 요약 (`NodeBrief`): `kind`(`gpu`·`storage`), `key`, `display_name`, `hostname`, `node_id`, `seq`, `ip`, `gpu_count`(스토리지 노드는 0), `conn_status`, `last_received_ts`, `age_s`, `ssh_host`, `ssh_port`, `ssh_fingerprint`. `ssh_host`·`ssh_port` 는 관리자가 정한 주소·포트(null 이면 보고된 IP·22), `ssh_fingerprint` 는 등록한 호스트 키의 지문(null 이면 등록 전)이다.
+- 노드 요약 (`NodeBrief`): `kind`(`gpu`·`storage`), `key`, `display_name`, `hostname`, `node_id`, `seq`, `ip`, `gpu_count`(스토리지 노드는 0), `conn_status`, `last_received_ts`, `age_s`, `ssh_host`, `ssh_port`, `ssh_fingerprint`, `groups`. `ssh_host`·`ssh_port` 는 관리자가 정한 주소·포트(null 이면 보고된 IP·22), `ssh_fingerprint` 는 등록한 호스트 키의 지문(null 이면 등록 전)이다. `groups` 는 그 노드를 배정한 그룹(`id`, `name`, `level`)이고 비면 미배정이다.
 - 노드 경로는 `?kind=gpu|storage` 를 받는다. 없으면 두 종류에서 찾고, 같은 식별자가 두 종류에 다 있으면(한 머신의 두 에이전트가 `node_id` 없이 같은 호스트명으로 보고) 409 `종류를 지정한다 (?kind=gpu|storage)` 다. `runboard-server nodes` 는 늘 `kind` 를 붙인다.
 - 화면 이름은 종류를 가리지 않고 다른 노드의 화면 이름·식별자·호스트명과 겹칠 수 없다 (409 `다른 노드(<호스트명>)가 이미 쓰는 이름이다: <이름>`). 삭제는 비활성화 노드만 된다 (3장 '노드 식별과 등록').
 - `PUT /nodes/{key}/ssh`: `host` 는 호스트명이나 IP 로 255자 이하이고 공백·제어 문자를 넣지 않는다. `:` 가 든 값은 IPv6 주소여야 하므로 `주소:포트` 는 422 다 (포트는 `port` 로). `port` 는 1~65535 의 정수다. 빈 값이나 null 은 보고된 IP·22 로 되돌린다. 등록한 호스트 키는 그대로 둔다.
 - `POST /nodes/{key}/ssh-key`: 터미널과 같은 주소(관리자 주소, 없으면 `allowed_networks` 안의 보고된 IP)에 붙어 키 교환까지만 하고 자격 증명은 보내지 않는다. 받은 키와 지문을 등록하고 있던 키는 바꾼다. 실패 사유는 `응답이 없다`(`connect_timeout_s` 초과), `연결할 수 없다`, `SSH 서버와 키를 주고받지 못했다`, `서버가 호스트 키를 보내지 않았다`, `노드 주소가 없다`, `보고된 주소를 쓸 수 없다` 이고, 실패하면 등록한 키는 그대로다.
 - `DELETE /nodes/{key}/ssh-key`: 등록한 키를 지운다. 다시 등록할 때까지 그 노드의 터미널은 열리지 않는다. 주소·포트는 남는다.
-- 노드를 지우면 그 노드의 터미널 접속 정보(주소·키)도 지운다. 같은 식별자로 다시 등록돼도 옛 주소·키를 이어받지 않는다.
+- 노드를 지우면 그 노드의 터미널 접속 정보(주소·키)와 그룹 배정도 지운다. 같은 식별자로 다시 등록돼도 옛 주소·키·권한을 이어받지 않는다.
+- 그룹 (`GroupEntry`): `id`, `name`, `note`, `builtin`, `created_ts`, `member_ids`(구성원 계정 번호. '전체' 그룹은 빈 목록), `nodes`(`kind`, `key`, `level` 목록, 종류·식별자 순). 이름은 앞뒤 공백을 지운 1~64자, 메모는 200자 이하이고 둘 다 제어 문자를 넣지 않는다. `level` 은 `view`·`use` 이고 빠지면 `use` 다.
+- `PUT /groups/{id}/members`·`/nodes` 는 목록 전부를 바꾼다 (빈 목록이면 비운다). 노드가 있는지는 노드 삭제와 같은 엔진 락 안에서 보고 쓴다. 고치면 권한 사본을 다시 읽고 열린 터미널이 바로 권한을 다시 본다.
+- 사용자 (`UserEntry`) 에는 `account_id`(연결된 로그인 계정 번호, 없으면 null)가 있다. `POST /users`·`PUT /users/{username}` 이 받은 `account_id` 는 쓰지 않는다. 연결은 `PUT /users/{username}/account` 로만 바꾸고, 소유자 판정과 상관없어 열린 작업을 다시 판정하지 않는다.
 - `GET /agent-token`: `auth.shared_token`(`RUNBOARD_SHARED_TOKEN` 이 있으면 그 값)이다. 웹 메뉴얼이 관리자에게 설치 명령의 `<등록 토큰>` 자리를 이 값으로 채운다.
 - 404 사유는 `사용자가 없다: <이름>`, `서비스가 없다: <id>`, `공지가 없다: <id>`, `노드가 없다: <key>` 꼴이다.
 - `PUT` 은 부분 수정이 아니다. 빠진 필드는 기본값이 된다 (공지의 `level`·`until` 은 `info`·기한 없음, 서비스의 `idle_exempt` 는 `true`, SSH 주소의 `host`·`port` 는 보고된 IP·22).
@@ -1519,17 +1588,18 @@ WebSocket 주소는 `ws://<서버>:55400/api/v1/terminal/<kind>/<key>/ws` 다. �
 | 메서드·경로 | 요청 본문 | 성공 | 오류 |
 |---|---|---|---|
 | `GET /accounts` | | 200 계정 목록. 대기자가 먼저, 그다음 가입 순 | |
-| `PATCH /accounts/{id}` | `role`, `name`, `affiliation`, `email` 중 바꿀 것 | 200 계정 | 404 `계정이 없다`, 409 `관리자가 한 명은 있어야 한다`, 422 |
+| `PATCH /accounts/{id}` | `role`, `name`, `affiliation`, `email`, `group_ids` 중 바꿀 것 | 200 계정 | 404 `계정이 없다`, 409 `관리자가 한 명은 있어야 한다`, 422 |
 | `PUT /accounts/{id}/password` | `{"new_password": "<새 비밀번호>"}` | 204 | 404, 422 |
 | `DELETE /accounts/{id}` | | 204 | 404, 409 `자기 계정은 지울 수 없다`, 409 `관리자가 한 명은 있어야 한다` |
 
-- 계정 (`AccountOut`): `id`, `login_id`, `name`, `affiliation`, `email`, `role`(`pending`·`user`·`admin`), `created_ts`, `approved_ts`, `approved_by`, `last_login_ts`. `{id}` 는 이 `id` 다 (1~2147483647, 밖이면 422).
+- 계정 (`AccountOut`): `id`, `login_id`, `name`, `affiliation`, `email`, `role`(`pending`·`user`·`admin`), `created_ts`, `approved_ts`, `approved_by`, `last_login_ts`. `{id}` 는 이 `id` 다 (1~2147483647, 밖이면 422). 이 절의 응답에는 `group_ids`(든 그룹, '전체' 는 빼고)가 더 붙는다.
+- `group_ids` 는 그 계정이 든 그룹 전부다. 역할과 같은 트랜잭션에서 바꾸므로 승인할 때 `{"role": "user", "group_ids": [3]}` 로 한 번에 보낸다. 대기자도 그룹에 넣을 수 있다 (승인 전에는 아무것도 보지 않는다). 없는 그룹이나 '전체' 그룹이면 422, null 도 422 다 (비우려면 빈 목록).
 - `PATCH` 는 보낸 필드만 바꾼다. `email` 을 null 이나 빈 값으로 보내면 비운다. `role`·`name`·`affiliation` 의 null 은 422 다. 이름·소속·이메일 규칙은 위 '인증' 과 같다.
 - 대기자를 이용자·관리자로 올리면 `approved_ts` 와 `approved_by`(올린 관리자의 아이디)를 채우고, 대기자로 내리면 비운다.
 - 관리자는 한 명 이상 남아야 한다. 마지막 관리자를 내리거나 지우면 409 다. 여러 요청이 동시에 관리자를 내려도 관리자 행을 잠그고 세므로 한 명은 남는다.
 - 역할을 바꿔도 그 계정의 세션은 그대로이고 다음 요청부터 새 역할로 본다. 대기자로 내리면 열린 터미널이 닫힌다.
 - 비밀번호 재설정은 그 계정의 세션을 모두 지운다 (열린 터미널도 닫힌다). 새 비밀번호는 8~128자이고 아이디와 같을 수 없다.
-- 계정을 지우면 그 세션도 지워진다. 가입 거절은 대기자 계정을 지우는 것이다.
+- 계정을 지우면 그 세션과 그룹 구성원 자리도 지워지고, 그 계정에 이어진 사용자의 연결이 끊긴다. 가입 거절은 대기자 계정을 지우는 것이다.
 - API 가 막는 자기 계정 일은 삭제뿐이다. 웹 '계정' 탭은 자기 줄의 역할 변경과 비밀번호 재설정도 막는다 (재설정은 자기 세션까지 지운다).
 
 ### 웹 파일과 그 밖의 경로
@@ -1583,7 +1653,7 @@ WebSocket 주소는 `ws://<서버>:55400/api/v1/terminal/<kind>/<key>/ws` 다. �
 
 - 헤더: KETI 로고와 제목(누르면 `/`), 메뉴 버튼 `GPU 서버`·`스토리지`·`메뉴얼`·`관리`(관리자에게만), 검색창, `연결된 노드 N / M`, 오른쪽 끝에 내 이름(누르면 내 정보). 로그인 화면·승인 대기 화면·터미널 창에는 헤더가 없다.
 - 메뉴 버튼은 지금 화면이 속한 것이 accent 색으로 찬다. `/storage` 와 `/storage/<식별자>` 는 `스토리지`, `/manual` 은 `메뉴얼`, `/admin` 은 `관리` 다. 내 정보에서는 메뉴 대신 내 이름이 굵어지고, 그 밖의 화면(`/`, `/gpus`, 노드·사용자·작업 상세, 없는 주소)은 `GPU 서버` 다.
-- 대기 중인 가입 신청이 있으면 `관리` 버튼에 그 수가 호박색 칩으로 붙는다 (관리 `계정` 탭 이름에도 붙는다). 관리자의 계정 정보를 60초마다 다시 읽어 맞춘다.
+- 대기 중인 가입 신청이나 미배정 노드가 있으면 `관리` 버튼에 그 둘을 더한 수가 호박색 칩으로 붙는다 (관리 `계정` 탭 이름에는 가입 신청 수, `서버(노드)` 탭 이름에는 미배정 노드 수가 붙는다). 관리자의 계정 정보를 60초마다 다시 읽어 맞춘다.
 - `연결된 노드 N / M`: 스토리지 화면에서는 스토리지 노드, 그 밖의 화면에서는 GPU 노드의 수다. N 은 정상·지연, M 은 비활성화까지 센 수다. 헤더는 overview 를 하나만 읽고(스토리지 화면이면 `/api/v1/storage/overview` 5초, 그 밖에는 `/api/v1/overview` 1초) 공지 배너도 같은 응답으로 그린다.
 - 검색: 검색어는 주소의 `?q=` 에 둔다. 전체 GPU 표에서는 그 자리에서 거르고(정렬은 그대로), 스토리지 화면에서 치면 스토리지 대시보드로, 그 밖의 화면(메뉴얼·관리·내 정보 포함)에서 치면 GPU 대시보드로 간다.
   - GPU: GPU 한 장마다 노드의 화면 이름·호스트명·식별자와 그 GPU 의 작업 이름·소유자·실행 계정·컨테이너명·프로젝트·명령어를 대소문자 무시 부분 일치로 본다. 빈 GPU 는 노드 이름으로만 걸린다. 대시보드는 맞는 GPU 행만 남기고 맞는 행이 없는 카드는 숨긴다.
@@ -1624,11 +1694,12 @@ WebSocket 주소는 `ws://<서버>:55400/api/v1/terminal/<kind>/<key>/ws` 다. �
 
 ### 내 정보
 
-`/account` 는 헤더 오른쪽 끝의 내 이름을 누르면 연다. 제목 줄 오른쪽에 `로그아웃` 버튼이 있고 그 아래 세 칸이 있다.
+`/account` 는 헤더 오른쪽 끝의 내 이름을 누르면 연다. 제목 줄 오른쪽에 `로그아웃` 버튼이 있고 그 아래 네 칸이 있다.
 
 | 칸 | 내용 |
 |---|---|
 | 계정 | 아이디와 역할(보기만), 이름, 소속, 이메일(선택). `저장` 하면 버튼 옆에 `저장했습니다.` 가 2초 보이고 헤더의 이름도 바뀐다 |
+| 서버 권한 | 보기만: 든 그룹('전체' 는 빼고. 없으면 `없음`, 관리자는 `관리자는 모든 서버를 봅니다`)과 연결된 사용자(`<사용자 이름> (<표시 이름>)`, 없으면 `없음`). 둘 다 관리자가 정한다 |
 | 비밀번호 변경 | 현재 비밀번호, 새 비밀번호(`8자 이상`), 새 비밀번호 확인. `변경` 하면 `변경했습니다.` 가 보인다 |
 | 테마 | `시스템 설정`(기본)·`라이트`·`다크`. 누르면 바로 바뀌고 이 브라우저에만 저장된다 (아래 '다크 모드와 화면 폭') |
 
@@ -1649,8 +1720,8 @@ WebSocket 주소는 `ws://<서버>:55400/api/v1/terminal/<kind>/<key>/ws` 다. �
 
 - 카드 최소 폭은 620 px, 본문 최대 폭은 1320 px 이라 넓은 화면에서 두 장까지 나란히 놓인다. 순서는 고정한 카드가 먼저, 나머지는 노드를 처음 본 순서다.
 - 비활성화 노드의 카드는 흐리게 그린다. GPU 행에는 마지막 값과 작업이 남고 `미확인` 뱃지가 붙는다.
-- 카드 머리의 터미널 아이콘은 그 노드의 터미널 창을 연다 (아래 '터미널 창').
-- 노드가 없으면 `노드가 없습니다.`, 검색에 맞는 GPU 가 없으면 `검색 결과가 없습니다.` 와 `스토리지에서 찾기` 링크를 보인다.
+- 카드 머리의 터미널 아이콘은 그 노드의 터미널 창을 연다 (아래 '터미널 창'). 그 노드에 사용 수준일 때만 보인다 (3장 '서버별 권한').
+- 카드는 볼 수 있는 노드만 나온다. 노드가 없으면 관리자에게는 `노드가 없습니다.`, 이용자에게는 `볼 수 있는 서버가 없습니다. 관리자에게 서버 권한을 요청합니다.` 를 보인다 (전체 GPU 표·스토리지 대시보드도 같다). 검색에 맞는 GPU 가 없으면 `검색 결과가 없습니다.` 와 `스토리지에서 찾기` 링크를 보인다.
 
 ### GPU 행
 
@@ -1803,9 +1874,9 @@ GPU 뱃지(`지연`, `낮은 활동`, `수집 불가`, `온도`, `수집 오류`
 
 `/terminal/<종류>/<식별자>` 는 헤더 없이 위쪽 막대와 터미널만 그린다. 노드의 SSH 셸을 서버를 거쳐 연다 (3장 '터미널'). 이용자와 관리자가 쓴다. 이 창도 로그인 확인을 거치므로 로그인하지 않았으면 창이 로그인 화면이 되고, 로그인하면 터미널로 돌아온다. 대기자는 승인 대기 화면을 본다.
 
-- 여는 곳: GPU·스토리지 카드 머리의 터미널 아이콘, 노드 상세·스토리지 상세 제목 줄의 `터미널` 버튼. 그냥 누르면 노드마다 이름이 정해진 작은 창(`runboard-terminal-<종류>-<식별자>`, 1000×640)을 연다. 그 창이 이미 열려 있으면 다시 읽지 않고 앞으로만 가져오므로 돌고 있는 SSH 가 끊기지 않는다. 팝업이 막혔거나 Ctrl·Shift·Alt·⌘ 를 누른 채 누르거나 가운데 버튼으로 누르면 보통 링크처럼 새 탭(창)으로 연다.
+- 여는 곳: GPU·스토리지 카드 머리의 터미널 아이콘, 노드 상세·스토리지 상세 제목 줄의 `터미널` 버튼. 둘 다 그 노드에 사용 수준일 때만 보인다. 그냥 누르면 노드마다 이름이 정해진 작은 창(`runboard-terminal-<종류>-<식별자>`, 1000×640)을 연다. 그 창이 이미 열려 있으면 다시 읽지 않고 앞으로만 가져오므로 돌고 있는 SSH 가 끊기지 않는다. 팝업이 막혔거나 Ctrl·Shift·Alt·⌘ 를 누른 채 누르거나 가운데 버튼으로 누르면 보통 링크처럼 새 탭(창)으로 연다.
 - 창 제목은 `<화면 이름> 터미널` 이다. 터미널 코드(xterm)는 따로 묶여(`Terminal-*.js`) 창을 처음 열 때 받는다.
-- 먼저 접속 대상(`GET /api/v1/terminal/<종류>/<식별자>`)을 읽는다. 열 수 없으면 막대에 까닭만 보인다. 까닭은 먼저 걸린 하나다: 설정, 브라우저 주소, 노드 주소, 호스트 키 순 (3장 '터미널'). 까닭이 `호스트 키가 등록되지 않았다` 이면 관리자에게는 `호스트 키 등록` 버튼이 붙는다. 누르면 서버가 노드에서 키를 받아 등록하고(관리 서버(노드) 탭의 `등록` 과 같다) 막대에 `호스트 키 SHA256:…` 를 보인 뒤 접속 칸을 연다. 실패하면 `호스트 키를 가져오지 못했다: <까닭>` 이 빨갛게 나온다.
+- 먼저 접속 대상(`GET /api/v1/terminal/<종류>/<식별자>`)을 읽는다. 열 수 없으면 막대에 까닭만 보인다. 까닭은 먼저 걸린 하나다: 설정, 브라우저 주소, 권한, 노드 주소, 호스트 키 순 (3장 '터미널'). 까닭이 `호스트 키가 등록되지 않았다` 이면 관리자에게는 `호스트 키 등록` 버튼이 붙는다. 누르면 서버가 노드에서 키를 받아 등록하고(관리 서버(노드) 탭의 `등록` 과 같다) 막대에 `호스트 키 SHA256:…` 를 보인 뒤 접속 칸을 연다. 실패하면 `호스트 키를 가져오지 못했다: <까닭>` 이 빨갛게 나온다.
 - 접속 칸: `SSH 계정`, `비밀번호`, `연결`. 비밀번호는 노드 계정의 것이다 (RunBoard 비밀번호가 아니다). SSH 계정 기본값은 이 RunBoard 계정으로 그 노드에 마지막으로 접속에 성공한 계정이고, 없으면 RunBoard 아이디다.
 - `연결` 을 누르면 WebSocket(`/api/v1/terminal/<종류>/<식별자>/ws`, 페이지와 같은 호스트·포트)을 열고 첫 메시지로 세션 토큰·SSH 계정·비밀번호·터미널 크기를 보낸다 (6장 '터미널'). 비밀번호는 보낸 뒤 칸에서 지우고 어디에도 두지 않으며, 연결마다 한 번 노드로 간다. 접속에 성공한 SSH 계정은 RunBoard 계정·노드마다 localStorage(`runboard.terminal.users`)에 기억한다 (한 브라우저를 여럿이 쓸 수 있어 RunBoard 계정별로 둔다).
 - 상태: `불러오는 중…` → `연결 중…`(노란 점) → `연결됨`(초록 점)과 `<SSH 계정>@<주소>:<포트>`(마우스를 올리면 호스트 키 지문), `연결 끊기` 버튼. 끝나면 회색 점과 함께 셸이 끝났으면 `종료 코드 N`(시그널이면 `시그널로 종료`), `연결 끊기` 를 눌렀으면 `연결 끊김`, 서버가 보낸 오류면 그 글(빨강)을 적는다. 오류 없이 서버와의 연결이 끊기면 빨간 `연결 끊김`, 소켓이 열리지도 않았으면 빨간 `연결 실패` 다.
@@ -1823,8 +1894,8 @@ GPU 뱃지(`지연`, `낮은 활동`, `수집 불가`, `온도`, `수집 오류`
 | 1011 | `인증에 실패했다`, `연결할 수 없다`, `셸을 열 수 없다`, `연결이 끊겼다`, `서버 오류로 열 수 없다` | 그대로 둔다. `다시 연결` 로 다시 한다 |
 | 4400 | `잘못된 메시지다`, `접속 정보가 오지 않았다` 등 | 접속 메시지가 형식에 맞지 않거나(SSH 계정에 쓸 수 없는 글자 등) 10초 안에 오지 않았다 |
 | 4401 | `로그인이 필요하다`, `로그인이 끝났다` | 세션이 없거나 끝났다 (로그아웃, 만료, 비밀번호 재설정, 계정 삭제). 토큰을 지우고 로그인 화면으로 가며, 로그인하면 이 창으로 돌아온다 |
-| 4403 | `외부망에서는 터미널을 열 수 없다`, `호스트 키가 등록되지 않았다`, `호스트 키가 등록된 키와 다르다. 관리자가 키를 다시 등록해야 한다`, `보고된 주소를 쓸 수 없다`, `터미널을 더 열 수 없다`, `접속 실패가 너무 많다. 잠시 뒤 다시 한다`, `승인 대기 중인 계정이다`, `다른 사이트에서는 열 수 없다` 등 | 계정을 다시 읽는다. 대기자가 됐으면 승인 대기 화면이 된다 |
-| 4404 | `노드가 없다: <식별자>` | 그 노드가 없다 |
+| 4403 | `외부망에서는 터미널을 열 수 없다`, `이 서버의 터미널을 열 권한이 없다`, `이 서버의 터미널 권한이 없어졌다`, `호스트 키가 등록되지 않았다`, `호스트 키가 등록된 키와 다르다. 관리자가 키를 다시 등록해야 한다`, `보고된 주소를 쓸 수 없다`, `터미널을 더 열 수 없다`, `접속 실패가 너무 많다. 잠시 뒤 다시 한다`, `승인 대기 중인 계정이다`, `다른 사이트에서는 열 수 없다` 등 | 계정을 다시 읽는다. 대기자가 됐으면 승인 대기 화면이 된다 |
+| 4404 | `노드가 없다: <식별자>` | 그 노드가 없거나 이 계정이 보지 못한다 |
 
 ### 메뉴얼
 
@@ -1840,20 +1911,24 @@ GPU 뱃지(`지연`, `낮은 활동`, `수집 불가`, `온도`, `수집 오류`
 
 ![관리 화면. 사용자 탭의 추가 폼과 목록, 색 순서](docs/img/admin.png)
 
-탭은 `계정`, `사용자`, `공용 서비스`, `서버(노드)`, `공지` 이고 주소의 `?tab=` 에 둔다. 관리자만 연다. `계정` 은 로그인 계정이고, `사용자`·`공용 서비스` 는 소유자 판정에 쓰는 등록 정보다 (사용자 이름은 호스트 계정명이고 로그인 아이디와 따로다). 추가와 수정은 탭 위쪽 폼에서 하고(`*` 는 필수), 표의 `수정` 을 누르면 그 행의 값이 폼에 들어간다. `삭제` 는 확인 창을 거친다. 서버가 거절하면 빨간 글자로 이유가 나온다. 고친 뒤에는 모든 데이터를 다시 읽으므로 대시보드의 이름과 색도 곧바로 따라오고, 돌고 있는 작업은 다음 보고 때 다시 판정한다.
+탭은 `계정`, `사용자`, `공용 서비스`, `서버(노드)`, `그룹`, `공지` 이고 주소의 `?tab=` 에 둔다. 관리자만 연다. `계정` 은 로그인 계정이고, `사용자`·`공용 서비스` 는 소유자 판정에 쓰는 등록 정보다 (사용자 이름은 호스트 계정명이고 로그인 아이디와 따로다). `그룹` 은 서버별 권한이다. 추가와 수정은 탭 위쪽 폼에서 하고(`*` 는 필수), 표의 `수정` 을 누르면 그 행의 값이 폼에 들어간다. `삭제` 는 확인 창을 거친다. 서버가 거절하면 빨간 글자로 이유가 나온다. 고친 뒤에는 모든 데이터를 다시 읽으므로 대시보드의 이름과 색도 곧바로 따라오고, 돌고 있는 작업은 다음 보고 때 다시 판정한다.
 
 ![관리 계정 탭. 대기자 줄이 맨 위에 있고 승인·거절 버튼이 붙는다](docs/img/admin-accounts.png)
 
 | 탭 | 하는 일 |
 |---|---|
-| 계정 | 로그인 계정 목록. 아이디, 이름, 소속, 이메일, 역할, 가입, 마지막 로그인. 대기자 줄이 맨 위이고 그다음 가입 순이다. 60초마다 새로 읽는다. 대기 중인 신청이 있으면 탭 이름에 수가 붙는다 (`계정 2`) |
-| 사용자 | 추가·수정·삭제와 색 순서(↑/↓). 별칭 칸은 쉼표나 공백으로 나눈다. 사용자 이름은 바꾸지 못하므로 새 이름으로 추가하고 원래 사용자를 지운다. 삭제 확인 창은 담당자가 비워질 서비스 수를 알려 준다 |
+| 계정 | 로그인 계정 목록. 아이디, 이름, 소속, 이메일, 역할, 그룹, 가입, 마지막 로그인. 대기자 줄이 맨 위이고 그다음 가입 순이다. 60초마다 새로 읽는다. 대기 중인 신청이 있으면 탭 이름에 수가 붙는다 (`계정 2`) |
+| 사용자 | 추가·수정·삭제와 색 순서(↑/↓). 별칭 칸은 쉼표나 공백으로 나눈다. 사용자 이름은 바꾸지 못하므로 새 이름으로 추가하고 원래 사용자를 지운다. 삭제 확인 창은 담당자가 비워질 서비스 수를 알려 준다. `로그인 계정` 칸에서 그 사람의 RunBoard 계정을 고르면 바로 잇는다 (`—` 는 끊는다). 다른 사용자에 이어진 계정은 `— <사용자 이름>` 이 붙고 고르지 못한다 |
 | 공용 서비스 | 이름, 실행 계정, 컨테이너명 패턴·이미지 패턴(정규식, 부분 일치), 담당자. 여러 서비스가 맞으면 표에서 위에 있는 서비스가 이긴다. 담당자 `없음` 은 담당자를 두지 않는다는 뜻이고, 그때 소유자는 3장의 규칙대로 찾는다. 유휴 예외(`idle_exempt`)는 화면에 없고 늘 `true` 로 저장한다 |
-| 서버(노드) | GPU 노드 다음에 스토리지 노드. 종류(`GPU`·`스토리지`), 화면 이름(누르면 노드 상세·스토리지 상세), 식별자(에이전트의 `node_id`. 없으면 `—` 이고 그때 식별자는 호스트명이다), 호스트명, IP, SSH 주소, 호스트 키, 상태, 마지막 보고. 10초마다 새로 읽는다. `이름 변경` 은 표 안에서 바로 고치고 `삭제` 는 비활성화 노드에만 켜진다. 같은 일을 `runboard-server nodes` 로도 한다 (8장 'runboard-server nodes') |
+| 서버(노드) | 미배정 노드가 맨 위, 그다음 GPU 노드와 스토리지 노드. 종류(`GPU`·`스토리지`), 화면 이름(누르면 노드 상세·스토리지 상세), 식별자(에이전트의 `node_id`. 없으면 `—` 이고 그때 식별자는 호스트명이다), 호스트명, IP, SSH 주소, 호스트 키, 그룹(배정한 그룹. 보기 수준이면 `(보기)` 가 붙는다. 없으면 주황 `미배정` 이고 누르면 `그룹` 탭으로 간다), 상태, 마지막 보고. 미배정 노드가 있으면 탭 이름에 수가 붙는다. 10초마다 새로 읽는다. `이름 변경` 은 표 안에서 바로 고치고 `삭제` 는 비활성화 노드에만 켜진다. 같은 일을 `runboard-server nodes` 로도 한다 (8장 'runboard-server nodes') |
+| 그룹 | 서버별 권한 (3장 '서버별 권한'). 위쪽 폼에 이름(`*`)·메모, 구성원(관리자를 뺀 계정의 체크 목록. 대기자는 `대기자` 칩), 서버(노드마다 `없음`·`보기`·`사용` 선택. 미배정 노드는 `미배정` 칩)가 있다. 표는 그룹, 메모, 구성원('전체' 그룹은 `승인된 계정 모두`), 서버(보기 수준은 `(보기)`)다. '전체' 그룹은 맨 위에 `기본` 칩이 붙고, 이름·구성원을 고치지 못하며 `삭제` 가 없다 |
 | 공지 | 내용, 수준(`안내`·`주의`), 표시 기한(이 브라우저의 시간대, 2099-12-31 23:59 까지. 비우면 지울 때까지). 표의 `상태` 열은 `표시 중` 또는 `만료` 다 |
+
+![관리 그룹 탭. 비전팀을 수정하는 중이라 폼에 구성원과 서버별 수준이 채워져 있다](docs/img/admin-groups.png)
 
 계정 탭:
 
+- 그룹 칸은 든 그룹(없으면 `없음`)이고, 누르면 그룹 체크 목록이 펼쳐져 고를 때마다 바로 저장된다 (목록 밖을 누르면 접힌다). '전체' 그룹은 목록에 없다. 대기자도 고를 수 있으므로 승인하기 전에 그룹을 정한다. 관리자 줄은 `모든 서버` 다.
 - 대기자 줄에는 `이용자로 승인`, `관리자로 승인`, `거절` 버튼이 있다. 승인하면 그 사람의 화면이 15초 안에 열린다. `거절` 은 확인 창(`<이름> (<아이디>) 가입 신청을 거절합니다.`) 뒤 그 계정을 지운다.
 - 승인한 계정은 역할 칸(`대기자`·`이용자`·`관리자`)에서 역할을 바꾼다. 관리자로 바꾸거나 관리자로 승인할 때는 확인 창(`<이름> (<아이디>) 계정을 관리자로 바꿉니다.`)이 뜬다.
 - 역할을 바꿔도 그 사람의 로그인은 남는다. 그 사람의 화면은 승인이면 15초 안에, 권한이 줄면 다음 조회가 받는 403 으로, 관리자로 오르면 계정을 다시 읽을 때(30초가 지난 뒤 탭이 다시 보이거나 새로 고칠 때) 새 역할을 따라간다. 대기자로 내리면 그 사람이 열어 둔 터미널이 닫힌다.
@@ -2130,7 +2205,7 @@ curl http://<서버>:55400/api/v1/healthz
 - `.dockerignore` 가 `settings.ini`, `deploy/runboard.yaml`, `web/node_modules`, `web/dist` 를 빌드 컨텍스트에서 빼므로 접속 정보와 토큰은 이미지에 들어가지 않는다.
 - `deploy/runboard.yaml` 이나 `settings.ini` 를 만들기 전에 `docker compose up` 을 하면 Docker 가 그 자리에 빈 폴더를 만들고 서버는 시작하지 못한다. 폴더를 지우고 파일을 만든 뒤 다시 띄운다.
 - 이미 돌고 있는 서버를 다시 배포할 때는 `docker compose up -d --build` 만 한다. `runboard.yaml` 을 예시 파일로 다시 덮어쓰면 등록 토큰이 `change-me-join-token` 으로 바뀌어 재시작한 서버가 등록 토큰으로 보고하는 모든 노드를 401 로 거절한다 (에이전트 로그에 `인증 실패 HTTP 401`). 그때는 원래 토큰을 `auth.shared_token` 에 되돌리고 `docker compose restart server` 한다. 원래 토큰은 노드의 `/etc/runboard/agent.toml`(스토리지 노드는 `/etc/runboard/storage-agent.toml`)에 있다.
-- 띄운 뒤 첫 관리자를 만들고(아래 '첫 관리자') 관리자로 로그인해 `/admin` 에서 사용자·공용 서비스를 등록한다. 서버 프로세스는 하나여야 한다 (최신 상태, 로그인 시도 제한, 열린 터미널을 메모리에 둔다).
+- 띄운 뒤 첫 관리자를 만들고(아래 '첫 관리자') 관리자로 로그인해 `/admin` 에서 사용자·공용 서비스를 등록하고, `그룹` 탭에서 서버별 권한을 정한다 (3장 '서버별 권한'). 서버 프로세스는 하나여야 한다 (최신 상태, 로그인 시도 제한, 열린 터미널을 메모리에 둔다).
 - Docker 없이 띄울 때는 개발 환경(10장)처럼 설치하고 `runboard-server --config <runboard.yaml> --port 55400` 처럼 띄운다. `settings.ini` 는 실행 디렉터리에 두거나 `RUNBOARD_SETTINGS` 로 준다.
 
 ### 첫 관리자
@@ -2341,7 +2416,8 @@ cd <레포> && git pull && sudo bash deploy/start-agent.sh
 cd <레포> && git pull && sudo bash deploy/start-storage-agent.sh
 ```
 
-- 서버: 이미지를 다시 만들면서 웹도 다시 빌드한다. 새 표(계정·로그인 세션·스토리지·터미널 접속 정보)와 표에 필요한 열·인덱스는 서버가 시작할 때 만든다. `runboard.yaml` 이나 `settings.ini` 만 고쳤으면 `docker compose restart server` 로 충분하다. 재시작하면 열린 터미널은 끊기고 로그인 세션은 남는다 (DB 에 있다). 재시작 동안의 동작은 3장 '재시작과 복원' 에 있다.
+- 서버: 이미지를 다시 만들면서 웹도 다시 빌드한다. 새 표(계정·로그인 세션·스토리지·터미널 접속 정보·그룹)와 표에 필요한 열·인덱스는 서버가 시작할 때 만든다. `runboard.yaml` 이나 `settings.ini` 만 고쳤으면 `docker compose restart server` 로 충분하다. 재시작하면 열린 터미널은 끊기고 로그인 세션은 남는다 (DB 에 있다). 재시작 동안의 동작은 3장 '재시작과 복원' 에 있다.
+- 서버별 권한이 없던 빌드에서 올리면 그때 있던 노드가 모두 '전체' 그룹(사용 수준)에 들어가 화면은 전과 같다. 그 뒤로 처음 보고하는 노드는 미배정이라 관리자만 본다. 팀 그룹을 만들어 구성원과 서버를 넣고 그 서버를 '전체' 그룹에서 빼면 그 팀만 본다 (3장 '서버별 권한').
 - 로그인이 없던 빌드에서 올리면 모든 화면이 로그인을 요구하므로 바로 첫 관리자를 만든다 (위 '첫 관리자'). README 에 진짜 등록 토큰이 적혀 있던 빌드였다면 토큰도 바꾼다 (아래 '등록 토큰 바꾸기').
 - GPU 에이전트: 패키지를 다시 설치하고 유닛을 다시 깐 뒤 에이전트와 중계를 다시 시작한다. `agent.toml` 은 그대로다. 중계를 다시 시작하므로 중계를 거쳐 열려 있던 `docker attach`·`exec -it`·`logs -f` 는 2초 뒤 끊긴다 (2장 'Docker 소켓 중계').
 - 스토리지 에이전트: 패키지를 다시 설치하고 유닛을 다시 깐 뒤 다시 시작한다. `storage-agent.toml` 은 그대로이고, 파일에 없는 키는 기본값을 쓴다.
@@ -2603,7 +2679,7 @@ GPU 노드는 노드 상세의 '수집 오류·미지원 항목' 에서 범위·
 | `common/` | `runboard-common`: 보고 스키마. GPU 보고(`runboard_common/schemas.py`)와 스토리지 보고(`storage.py`) |
 | `agent_gpu/` | `runboard-agent`(패키지 `runboard_agent`): CLI(`main.py`), 설정(`config.py`), 보고 주기(`cadence.py`), 수집기(`collector/nvml.py`, `collector/fake.py`), `/proc`·Docker 보강(`enrich.py`), 비밀값 가리기(`masking.py`), 전송(`reporter.py`), Docker 소켓 중계(`dockerproxy.py`). `systemd/` 유닛과 `Dockerfile` |
 | `agent_storage/` | `runboard-storage-agent`(패키지 `runboard_storage_agent`): CLI(`main.py`), 설정(`config.py`), 전송(`reporter.py`), 외부 명령 실행(`commands.py`)과 워커 스레드(`workers.py`), 보고 한도 맞추기(`limits.py`), 수집기(`collector/system.py` 가 `volumes.py`·`disks.py`·`smart.py`·`md.py`·`zfs.py`·`nets.py`·`dirs.py` 를 묶는다, `collector/fake.py`). `systemd/` 유닛 |
-| `server/` | `runboard-server`: 진입점(`main.py`), `nodes`·`accounts` 명령(`cli.py`), 설정(`config.py`), 보안 헤더·본문 크기 제한(`middleware.py`), API(`api/ingest.py`·`query.py`·`storage.py`·`admin.py`·`accounts.py`·`terminal.py`, 에이전트 토큰 `auth.py`), 계정과 로그인 세션(`accounts.py`), GPU 판정과 추적(`core/engine.py`·`owner.py`·`sessions.py`·`workloads.py`·`detector.py`·`history.py`·`state.py`), 스토리지(`storage/engine.py`·`detector.py`·`history.py`·`state.py`·`views.py`), 터미널(`terminal/hub.py`·`target.py`·`ssh.py`), DB(`db/models.py`·`repo.py`), 등록 정보(`registry.py`), 공지(`notices.py`), 응답 모델(`views.py`). 웹을 포함하는 `Dockerfile` |
+| `server/` | `runboard-server`: 진입점(`main.py`), `nodes`·`accounts` 명령(`cli.py`), 설정(`config.py`), 보안 헤더·본문 크기 제한(`middleware.py`), API(`api/ingest.py`·`query.py`·`storage.py`·`admin.py`·`accounts.py`·`terminal.py`, 에이전트 토큰 `auth.py`), 계정과 로그인 세션(`accounts.py`), 서버별 권한(`access.py`), GPU 판정과 추적(`core/engine.py`·`owner.py`·`sessions.py`·`workloads.py`·`detector.py`·`history.py`·`state.py`), 스토리지(`storage/engine.py`·`detector.py`·`history.py`·`state.py`·`views.py`), 터미널(`terminal/hub.py`·`target.py`·`ssh.py`), DB(`db/models.py`·`repo.py`), 등록 정보(`registry.py`), 공지(`notices.py`), 응답 모델(`views.py`). 웹을 포함하는 `Dockerfile` |
 | `web/` | React 18 + Vite + TypeScript + TanStack Query. 화면(`src/pages`), 부품(`src/components`), 로그인 흐름(`src/auth.ts`), 헤더 로고(`src/assets/KETI.png`), 아이콘·manifest(`public`). 메뉴얼 화면은 `marked` 로 README.md 를, 터미널 창은 xterm.js 로 셸을 그린다 |
 | `deploy/` | `docker-compose.yml`, `runboard.example.yaml`, GPU 노드의 `install-agent.sh`·`start-agent.sh`, 스토리지 노드의 `start-storage-agent.sh`, 두 쪽이 같이 쓰는 `python-env.sh` |
 | `README.md`, `README_DEV.md` | 개요·사용 방법·주의사항(웹의 메뉴얼 화면이 그대로 보여 준다), 그리고 이 문서 |
@@ -2675,7 +2751,7 @@ RUNBOARD_TEST_DB_URL='postgresql+psycopg://<사용자>:<비밀번호>@<호스트
 ```
 
 - 테스트는 그 서버에 `runboard_test_<pid>` DB 를 만들고 끝나면 지운다. 그 사용자에게 CREATEDB 권한이 있어야 한다. 운영 DB 를 건드리지 않는다.
-- 테스트는 패키지마다 `common/tests`, `agent_gpu/tests`, `agent_storage/tests`, `server/tests` 에 있다. pytest 설정(`testpaths`, `--import-mode=importlib -q`)은 루트 `pyproject.toml` 에 있다. 서버 테스트는 GPU 에이전트의 가짜 수집기로 보고를 만들므로 `agent_gpu` 도 설치돼 있어야 한다. 스토리지 보고는 스키마로 바로 만든다.
+- 테스트는 패키지마다 `common/tests`, `agent_gpu/tests`, `agent_storage/tests`, `server/tests` 에 있다. pytest 설정(`testpaths`, `--import-mode=importlib -q`)은 루트 `pyproject.toml` 에 있다. 서버 테스트는 GPU 에이전트의 가짜 수집기로 보고를 만들므로 `agent_gpu` 도 설치돼 있어야 한다. 스토리지 보고는 스키마로 바로 만든다. 처음 보고한 노드는 미배정이라 이용자로 로그인한 테스트는 `share` 픽스처로 그 노드를 '전체' 그룹에 넣는다 (`server/tests/conftest.py`). 권한 자체는 `test_access.py` 와 `test_terminal.py` 의 끝에서 본다.
 - 터미널 테스트는 asyncssh 로 127.0.0.1 의 빈 포트에 SSH 서버를 띄워 접속·인증·셸·종료 코드까지 실제로 시험한다. 서버 프로세스의 `~/.ssh` 키와 설정을 쓰지 않는지도 본다.
 - 스토리지 에이전트 테스트는 가짜 `/proc`·`/sys`·`/etc` 트리와 정해 둔 명령 출력으로 돈다. smartctl·zpool·du 는 실제로 부르지 않는다.
 - `agent_gpu/tests/test_dockerproxy.py` 는 Linux 에서만 돈다. 배포 스크립트 테스트(`agent_gpu/tests/test_deploy.py`, `agent_storage/tests/test_deploy.py`)는 bash 가 있는 Linux 에서 root 가 아닐 때만 돈다. PATH 앞에 가짜 명령(python·apt-get·pip·systemctl 등)을 두고, 설치 스크립트는 `--dry-run` 으로만 실행한다.
@@ -2744,10 +2820,11 @@ GitHub 와 VS Code 미리보기가 SVG 를 그대로 그린다. 글자 너비는
 | 스토리지 노드 | `runboard-storage-agent run --fake` 세 대: `nas01`, `nas02`(`--fake-degraded`), `nas03` |
 | 등록 정보 | 10장 '로컬에서 돌려 보기' 의 예시 (사용자 taehoon·minsu·jihye, 공용 서비스 ollama) |
 | 계정 | `runboard-server accounts create` 로 만든 관리자 taehoon(임태훈)·이용자 minsu·jihye·dongha, 웹 가입으로 신청한 대기자 seoyeon. 계정 탭의 가입·마지막 로그인 시각은 DB 에서 그럴듯한 날짜로 옮겼다 |
+| 그룹 (2026-11-18) | 관리 API 로 만든 비전팀(minsu·jihye·seoyeon, 메모 `A100 학습`: Server_1 사용, Server_2 보기)과 음성팀(dongha: Server_2·Server_3 사용), '전체' 그룹(Storage_1 사용, Storage_2·Storage_3 보기). 사용자 taehoon·minsu·jihye 에 같은 아이디의 계정을 이었다. 미배정 노드는 없어 헤더는 `관리 1` 이다 |
 | 이력 | `fake01` 의 이틀 치 GPU 5분 집계 행을 시나리오에 맞춘 파형으로, 스토리지 노드마다 7일 치 5분 버킷(조금씩 느는 사용량, 낮에 많은 속도)을 DB 에 직접 넣었다. 에이전트가 보고를 시작한 버킷 앞까지만 넣는다 |
 | 터미널 | 127.0.0.1 에만 뜬 시험용 SSH 서버(asyncssh, 비밀번호 로그인, 빈 환경과 가짜 홈으로 PTY 안에서 도는 bash). 관리 API 로 `fake01` 의 SSH 주소를 그 서버로 바꾸고 호스트 키를 등록한 뒤 이용자 minsu 로 연결해 명령 셋을 쳤다. 셸에 보이는 파일과 프롬프트는 가짜 홈의 것이다 |
 
-그래서 가짜 에이전트를 그대로 돌려 다시 찍으면 경과가 1년 넘게 나오고(2장 '가짜 수집기'), 이력 차트는 서버를 띄운 뒤 쌓인 만큼만 그려진다.
+그래서 가짜 에이전트를 그대로 돌려 다시 찍으면 경과가 1년 넘게 나오고(2장 '가짜 수집기'), 이력 차트는 서버를 띄운 뒤 쌓인 만큼만 그려진다. 2026-11-18 에는 서버별 권한이 들어간 관리 화면 그림(`admin.png`, `admin-accounts.png`, `admin-groups.png`, `admin-guide.png`)만 같은 방식의 새 개발 서버로 다시 찍었다.
 
 | 그림 | 주소 | 창 크기 |
 |---|---|---|
@@ -2757,7 +2834,8 @@ GitHub 와 VS Code 미리보기가 SVG 를 그대로 그린다. 글자 너비는
 | `storage.png` | `/storage` | 1320×658 |
 | `storage-detail.png` | `/storage/nas02?range=7d` | 1320×1912 |
 | `admin.png` | `/admin?tab=users` | 1320×851 |
-| `admin-accounts.png` | `/admin?tab=accounts` | 1320×428 |
+| `admin-accounts.png` | `/admin?tab=accounts` | 1320×442 |
+| `admin-groups.png` | `/admin?tab=groups` (비전팀의 `수정` 을 누른 뒤) | 1320×723 |
 | `login.png` | `/login` (로그인 전, 회원가입 탭에 예시 값) | 620×900 에서 카드 아래 여백까지 잘라 620×789 |
 | `terminal.png` | `/terminal/gpu/fake01` (연결된 뒤) | 1000×640 (터미널 버튼이 여는 창 크기) |
 
@@ -2776,13 +2854,14 @@ google-chrome --headless=new --hide-scrollbars --force-device-scale-factor=1 --w
 
 - HTTP 만 연다. 로그인 비밀번호, 세션 토큰, 에이전트 토큰, 터미널의 SSH 비밀번호와 입출력이 브라우저·노드와 서버 사이를 평문으로 오간다. 같은 망에서 엿보면 세션을 가로챌 수 있다. 서버와 노드 사이의 터미널 구간만 SSH 로 암호화된다.
 - 2단계 인증이 없다. 비밀번호를 잊으면 관리자나 명령줄로 재설정한다 (메일로 찾는 기능은 없다).
-- 역할은 대기자·이용자·관리자 셋뿐이다. 이용자는 관리 화면 밖의 모든 화면을 보고 모든 노드의 터미널 창을 연다. 노드에 들어가는 것은 노드 계정의 비밀번호로만 막는다.
+- 서버별 권한은 노드 단위다 (GPU 한 장, 볼륨 하나 단위는 없다). 그룹을 고치고 관리하는 것은 관리자만 한다 (그룹 관리자가 없다). 터미널은 사용 수준인 노드에서만 열리지만, 노드에 들어가는 것은 결국 노드 계정의 비밀번호가 막는다.
+- 공지와 등록 사용자 목록(이름·표시 이름)은 서버 권한과 상관없이 모든 이용자에게 보인다.
 - 로그인 시도 제한과 터미널 실패 기록은 서버 메모리에 있어 서버를 다시 시작하면 지워진다. 제한은 서버가 본 주소로 세므로, DDNS 이름으로 들어온 내부망 사용자들이 공유기 주소 하나로 보이면 그 주소의 제한을 같이 쓴다.
 - 가입은 서버 주소에 닿는 누구나 한다. 대기자는 대시보드와 조회 API 를 쓰지 못하지만, 대기자가 100명이면 새 가입이 막힌다.
 - 세션 토큰은 브라우저의 localStorage 에 둔다. 주소(호스트·포트)마다 따로라 DDNS 이름과 IP 주소에서 각각 로그인한다.
 - 등록 토큰을 가진 쪽은 아무 호스트명·`node_id` 로나 보고할 수 있고, 보고한 IP 는 SSH 주소를 정하지 않은 노드의 터미널 접속 주소가 된다. 노드 토큰은 호스트명과 `node_id` 중 하나에만 맞으면 통과한다.
 - 웹 파일(화면 코드와 메뉴얼 글)은 로그인 없이 받는다. README 와 메뉴얼에는 자리표시 `<등록 토큰>` 만 있고 메뉴얼은 관리자에게만 진짜 토큰을 채워 보인다. README 에 진짜 토큰을 적던 때의 빌드는 메뉴얼로 그 토큰을 누구에게나 보였으므로, 그 빌드를 띄운 적이 있으면 토큰을 바꾼다 (9장 '등록 토큰 바꾸기').
-- 로그인 계정과 관리 화면의 사용자(작업 소유자 판정의 등록 정보)는 따로다. 아이디가 같아도 이어지지 않는다.
+- 로그인 계정과 관리 화면의 사용자(작업 소유자 판정의 등록 정보)는 관리자가 이어 주지 않으면 따로다. 아이디가 같아도 저절로 이어지지 않는다.
 - 계정의 이메일과 사용자의 `email`·`slack_id` 는 저장만 한다. 알림(메일·Slack 등)은 없다.
 - 로그인·가입·계정 변경은 서버 로그에 따로 남지 않는다. 접근 로그의 요청 줄, DB 의 계정 행(승인자·승인 시각·마지막 로그인 시각)과 로그인 세션 행(접속 주소·User-Agent)뿐이다.
 
