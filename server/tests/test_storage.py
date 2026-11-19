@@ -294,7 +294,9 @@ def test_overview_summary_detail_and_notices(client, send):
     assert client.get("/api/v1/storage/nodes/nope").status_code == 404
 
 
-def test_storage_routes_need_a_user_but_reports_do_not(config, repo, storage_report, authorize):
+def test_storage_routes_need_a_user_but_reports_do_not(
+    config, repo, storage_report, authorize, share
+):
     application = create_app(config, repo, start_scheduler=False)
     paths = (OVERVIEW, "/api/v1/storage/nodes/fake01", "/api/v1/storage/nodes/fake01/history")
     with TestClient(application) as c:
@@ -304,6 +306,8 @@ def test_storage_routes_need_a_user_but_reports_do_not(config, repo, storage_rep
         authorize(application, "pending")
         assert [c.get(p).status_code for p in paths] == [403, 403, 403]
         authorize(application, "user")
+        assert [c.get(p).status_code for p in paths] == [200, 404, 404], "미배정 노드는 안 보인다"
+        share(application, "storage", "fake01", "view")
         assert [c.get(p).status_code for p in paths] == [200, 200, 200]
 
 
@@ -362,10 +366,12 @@ def test_names_do_not_collide_across_kinds(client, repo, send, send_gpu):
 
 
 def test_restart_restores_nodes_offline_with_their_last_values(
-    client, config, repo, send, authorize, caplog
+    client, config, repo, send, authorize, share, caplog
 ):
     send(H0 + 5)
     send(H0 + 6, node="nas02", degraded=True)
+    share(client.app, "storage", "nas01")
+    share(client.app, "storage", "nas02")
     assert (
         client.patch("/api/v1/admin/nodes/nas02", json={"display_name": "백업-NAS"}).status_code
         == 200
@@ -574,7 +580,7 @@ def test_bucket_upsert_overwrites_and_drops_rows_the_db_refuses(repo, caplog):
 
 
 def test_without_db_reports_and_overview_work_but_history_is_503(
-    config, registry, storage_report, authorize
+    config, registry, storage_report, authorize, share
 ):
     config.auth.shared_token = JOIN_TOKEN
     application = create_app(config, start_scheduler=False, use_db=False, registry=registry)
@@ -582,6 +588,8 @@ def test_without_db_reports_and_overview_work_but_history_is_503(
     with TestClient(application) as c:
         assert post(c, storage_report(now=H0 + 5)).status_code == 204
         application.state.storage.tick()
+        assert c.get(OVERVIEW).json()["nodes"] == [], "DB 가 없으면 그룹도 없다"
+        share(application, "storage", "nas01")
         assert [n["key"] for n in c.get(OVERVIEW).json()["nodes"]] == ["nas01"]
         r = c.get("/api/v1/storage/nodes/nas01/history")
         assert (r.status_code, r.json()["detail"]) == (503, "DB 없이 실행 중이라 이력이 없다")

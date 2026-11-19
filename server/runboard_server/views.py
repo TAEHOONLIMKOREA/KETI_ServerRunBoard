@@ -8,6 +8,9 @@ from pydantic import BaseModel, Field
 
 from runboard_common.schemas import ReportError
 
+# 노드에 대한 내 수준 (access.py). view 는 대시보드·상세·이력, use 는 그에 더해 터미널
+AccessLevel = Literal["view", "use"]
+
 
 class WorkloadOnGpu(BaseModel):
     """GPU 행 하나에 표시되는 작업 요약."""
@@ -81,12 +84,24 @@ class NodeOut(BaseModel):
     gpu_count: int
     free_gpu_count: int
     gpus: list[GpuOut]
+    access: AccessLevel = Field(
+        default="use", description="이 노드에 대한 내 수준. view 는 보기만, use 는 터미널도 연다"
+    )
+
+
+class NodeGroup(BaseModel):
+    """노드를 배정한 그룹 하나와 그 수준 (관리용 노드 목록의 groups)."""
+
+    id: int
+    name: str
+    level: AccessLevel
 
 
 class NodeBrief(BaseModel):
     """관리용 노드 목록 한 줄 (GET /api/v1/admin/nodes, runboard-server nodes list). GPU 는 수만 센다.
 
     ssh_* 는 터미널 접속 정보(ssh_targets)다. 엔진은 비워 두고 관리 API 가 DB 에서 채운다 (DB 없이 돌면 null).
+    groups 도 관리 API 가 권한 사본(access.py)에서 채운다.
     """
 
     kind: Literal["gpu", "storage"] = Field(
@@ -108,6 +123,10 @@ class NodeBrief(BaseModel):
     ssh_port: int | None = Field(default=None, description="관리자가 정한 SSH 포트. null 이면 22")
     ssh_fingerprint: str | None = Field(
         default=None, description="등록한 호스트 키 지문 (SHA256:…). null 이면 등록 전"
+    )
+    groups: list[NodeGroup] = Field(
+        default_factory=list,
+        description="이 노드를 배정한 그룹과 수준. 비면 미배정 (관리자만 본다). 관리 API 가 채운다",
     )
 
 

@@ -3,6 +3,7 @@
 신원의 유일한 출처는 current_account 다. 'Authorization: Session <토큰>' 를 읽고 절대 예외를 올리지 않는다
 (쿠키는 읽지 않는다). require_login·require_user·require_admin 가 그 위에 역할 문을 세운다. 테스트는
 app.dependency_overrides[current_account] 로 로그인을 흉내 낸다 (conftest 의 authorize).
+current_scope 는 require_user 위에서 그 계정이 볼 수 있는 노드(access.Scope)를 만든다. 조회 API 가 받는다.
 
 가입·로그인·로그아웃은 공개, me·profile·password 는 로그인하면 누구나(대기자 포함), admin/** 은 관리자만.
 """
@@ -17,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.requests import HTTPConnection
 
+from runboard_server.access import EVERYTHING, NOTHING, AccessControl, Scope
 from runboard_server.accounts import (
     Account,
     AccountService,
@@ -85,6 +87,19 @@ def require_admin(account: LoggedIn) -> Account:
 AdminAccount = Annotated[Account, Depends(require_admin)]
 
 
+def current_scope(
+    conn: HTTPConnection, account: Annotated[Account, Depends(require_user)]
+) -> Scope:
+    """그 계정이 볼 수 있는 노드와 수준 (access.py). 관리자는 전부, 이용자는 자기 그룹과 '전체' 그룹의 노드."""
+    access: AccessControl | None = getattr(conn.app.state, "access", None)
+    if access is None:
+        return EVERYTHING if account.role == "admin" else NOTHING
+    return access.scope(account)
+
+
+UserScope = Annotated[Scope, Depends(current_scope)]
+
+
 # ---------------------------------------------------------------------- 입출력 모델
 
 
@@ -143,12 +158,25 @@ class PasswordResetIn(BaseModel):
 
 
 class AccountPatch(BaseModel):
-    """있는 필드만 바꾼다 (exclude_unset). email 을 null 로 보내면 비운다."""
+    """있는 필드만 바꾼다 (exclude_unset). email 을 null 로 보내면 비운다.
+
+    group_ids 는 계정이 든 그룹 전부다 ('전체' 는 빼고). 승인할 때 role 과 같이 보내 한 번에 정한다.
+    """
 
     role: Role | None = None
     name: str | None = None
     affiliation: str | None = None
     email: str | None = None
+    group_ids: list[int] | None = Field(default=None, max_length=1000)
+
+    @field_validator("group_ids")
+    @classmethod
+    def _group_ids(cls, value: list[int] | None) -> list[int]:
+        if value is None:
+            raise ValueError("그룹 목록을 보낸다 (없으면 빈 목록)")
+        if any(not 1 <= g <= 2_147_483_647 for g in value):
+            raise ValueError("그룹 번호가 올바르지 않다")
+        return sorted(set(value))
 
     @field_validator("role")
     @classmethod
@@ -187,9 +215,37 @@ class AccountOut(BaseModel):
     last_login_ts: float | None
 
 
+class GroupRef(BaseModel):
+    id: int
+    name: str
+
+
+class LinkedUser(BaseModel):
+    """로그인 계정에 연결된 등록 사용자 (작업 소유자 판정의 Linux 계정)."""
+
+    username: str
+    display_name: str | None
+
+
+class AdminAccountOut(AccountOut):
+    group_ids: list[int] = Field(
+        default_factory=list, description="이 계정이 든 그룹 ('전체' 는 빼고)"
+    )
+
+
 class MeOut(AccountOut):
     pending_count: int | None = Field(
         default=None, description="대기 중인 가입 신청 수. 관리자에게만 숫자, 아니면 null"
+    )
+    unassigned_count: int | None = Field(
+        default=None, description="어느 그룹에도 없는 노드 수. 관리자에게만 숫자, 아니면 null"
+    )
+    groups: list[GroupRef] = Field(
+        default_factory=list, description="내가 든 그룹 ('전체' 는 빼고. 승인된 계정 모두가 든다)"
+    )
+    linked_user: LinkedUser | None = Field(
+        default=None,
+        description="내 계정에 연결된 등록 사용자. 관리자가 관리 화면 사용자 탭에서 잇는다",
     )
 
 
@@ -220,9 +276,45 @@ def _out(account: Account) -> AccountOut:
     return AccountOut(**dataclasses.asdict(account))
 
 
-def _me(service: AccountService, account: Account) -> MeOut:
-    pending = service.count_pending() if account.role == "admin" else None
-    return MeOut(**dataclasses.asdict(account), pending_count=pending)
+def _access(request: Request) -> AccessControl:
+    access: AccessControl | None = getattr(request.app.state, "access", None)
+    return access if access is not None else AccessControl()
+
+
+def _admin_out(request: Request, account: Account) -> AdminAccountOut:
+    groups = _access(request).groups_of(account.id)
+    return AdminAccountOut(**dataclasses.asdict(account), group_ids=[g.id for g in groups])
+
+
+def unassigned_count(request: Request) -> int:
+    """어느 그룹에도 없는 노드 수 (GPU 와 스토리지). 엔진 락을 잡으므로 스레드풀에서 부른다."""
+    state = request.app.state
+    nodes = [("gpu", k) for k in state.engine.node_keys()]
+    nodes += [("storage", k) for k in state.storage.node_keys()]
+    return _access(request).unassigned(nodes)
+
+
+def _me(request: Request, service: AccountService, account: Account) -> MeOut:
+    admin = account.role == "admin"
+    user = request.app.state.engine.registry.user_of_account(account.id)
+    return MeOut(
+        **dataclasses.asdict(account),
+        pending_count=service.count_pending() if admin else None,
+        unassigned_count=unassigned_count(request) if admin else None,
+        groups=[GroupRef(id=g.id, name=g.name) for g in _access(request).groups_of(account.id)],
+        linked_user=None
+        if user is None
+        else LinkedUser(username=user.username, display_name=user.display_name),
+    )
+
+
+def reload_access(request: Request) -> None:
+    """그룹을 DB 에서 다시 읽어 넣고, 열린 터미널이 권한을 바로 다시 보게 한다 (관리 API 가 고친 뒤)."""
+    repo = request.app.state.repo
+    if repo is None:
+        return
+    _access(request).set_groups(repo.load_groups())
+    request.app.state.terminals.access_changed()
 
 
 def _check_new_password(value: str, login_id: str) -> None:
@@ -276,7 +368,7 @@ def logout(request: Request) -> Response:
 
 @auth_router.get("/me", response_model=MeOut)
 def me(request: Request, account: LoggedIn) -> MeOut:
-    return _me(_service(request), account)
+    return _me(request, _service(request), account)
 
 
 @auth_router.put("/me", response_model=MeOut)
@@ -287,7 +379,7 @@ def update_me(body: ProfileIn, request: Request, account: LoggedIn) -> MeOut:
     )
     if updated is None:
         raise HTTPException(status_code=404, detail="계정이 없다")
-    return _me(service, updated)
+    return _me(request, service, updated)
 
 
 @auth_router.put("/me/password", status_code=204, response_class=Response)
@@ -313,24 +405,27 @@ admin_router = APIRouter(
 )
 
 
-@admin_router.get("/accounts", response_model=list[AccountOut])
-def list_accounts(request: Request) -> list[AccountOut]:
-    """대기자가 먼저, 그다음 가입 순."""
-    return [_out(a) for a in _service(request).admin_list()]
+@admin_router.get("/accounts", response_model=list[AdminAccountOut])
+def list_accounts(request: Request) -> list[AdminAccountOut]:
+    """대기자가 먼저, 그다음 가입 순. 줄마다 든 그룹."""
+    return [_admin_out(request, a) for a in _service(request).admin_list()]
 
 
-@admin_router.patch("/accounts/{account_id}", response_model=AccountOut)
+@admin_router.patch("/accounts/{account_id}", response_model=AdminAccountOut)
 def patch_account(
     account_id: RowId,
     body: AccountPatch,
     request: Request,
     admin: AdminAccount,
-) -> AccountOut:
+) -> AdminAccountOut:
+    """group_ids 가 있으면 든 그룹도 같은 트랜잭션에서 바꾼다. 없는 그룹·'전체' 그룹은 422."""
     changes = body.model_dump(exclude_unset=True)
     account = _service(request).admin_patch(account_id, changes, actor_login=admin.login_id)
     if account is None:
         raise HTTPException(status_code=404, detail="계정이 없다")
-    return _out(account)
+    if "group_ids" in changes:
+        reload_access(request)
+    return _admin_out(request, account)
 
 
 @admin_router.put("/accounts/{account_id}/password", status_code=204, response_class=Response)
@@ -347,11 +442,21 @@ def reset_account_password(account_id: RowId, body: PasswordResetIn, request: Re
 
 @admin_router.delete("/accounts/{account_id}", status_code=204, response_class=Response)
 def delete_account(account_id: RowId, request: Request, admin: AdminAccount) -> Response:
+    """그룹 구성원 자리는 외래 키로 함께 지워진다. 연결된 사용자는 연결만 끊긴다."""
     if account_id == admin.id:
         raise HTTPException(status_code=409, detail="자기 계정은 지울 수 없다")
     if not _service(request).admin_delete(account_id):
         raise HTTPException(status_code=404, detail="계정이 없다")
+    reload_access(request)
+    _reload_registry(request)
     return Response(status_code=204)
+
+
+def _reload_registry(request: Request) -> None:
+    """사용자의 계정 연결이 바뀌었을 수 있다 (계정 삭제 → users.account_id 가 비워진다)."""
+    repo = request.app.state.repo
+    if repo is not None:
+        request.app.state.engine.set_registry(repo.load_registry(), reclassify=False)
 
 
 @admin_router.get("/agent-token")

@@ -89,6 +89,7 @@ def test_user_crud_and_validation(client):
         "email": None,
         "slack_id": None,
         "aliases": ["sy"],
+        "account_id": None,
     }
     names = [u["username"] for u in client.get("/api/v1/admin/users").json()]
     assert names == ["taehoon", "minsu", "jihye", "soyeon"], "맨 뒤에 붙는다"
@@ -303,6 +304,7 @@ def test_node_list_is_compact_and_in_dashboard_order(client, report):
             "ssh_host": None,
             "ssh_port": None,
             "ssh_fingerprint": None,
+            "groups": [],
         },
         {
             "kind": "gpu",
@@ -319,6 +321,7 @@ def test_node_list_is_compact_and_in_dashboard_order(client, report):
             "ssh_host": None,
             "ssh_port": None,
             "ssh_fingerprint": None,
+            "groups": [],
         },
     ], "처음 본 순서. GPU 는 수만 담는다"
     overview = client.get("/api/v1/overview").json()["nodes"]
@@ -350,6 +353,7 @@ def test_node_list_has_gpu_nodes_then_storage_nodes(client, report, storage_send
         "ssh_host": None,
         "ssh_port": None,
         "ssh_fingerprint": None,
+        "groups": [],
     }
 
 
@@ -382,6 +386,7 @@ def test_rename_and_delete_pick_the_node_kind(client, repo, report, storage_send
         "ssh_host": None,
         "ssh_port": None,
         "ssh_fingerprint": None,
+        "groups": [],
     }, "이름 변경은 목록과 같은 한 줄(NodeBrief)을 돌려준다"
     r = client.patch(f"{base}/fake01?kind=gpu", json={"display_name": "A100"})
     assert r.status_code == 200 and (r.json()["kind"], r.json()["gpu_count"]) == ("gpu", 8)

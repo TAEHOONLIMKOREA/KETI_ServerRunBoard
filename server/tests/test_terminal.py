@@ -206,7 +206,9 @@ def sshd():
 
 
 @pytest.fixture
-def app(config, repo, storage_report):
+def app(config, repo, storage_report, share):
+    """nas01 은 '전체' 그룹에 사용 수준으로 넣는다 (이용자가 터미널을 연다). 권한 검사는 test_access 에 있다."""
+
     class Clock:
         now = T0
 
@@ -214,6 +216,7 @@ def app(config, repo, storage_report):
     application.state.engine.clock = lambda: Clock.now
     application.state.clock = Clock
     application.state.storage.ingest(storage_report(now=T0, node="nas01"))
+    share(application, "storage", "nas01")
     return application
 
 
@@ -426,7 +429,7 @@ def test_admin_address_overrides_the_reported_ip():
 # ---------------------------------------------------------------------- 대상 조회 API
 
 
-def test_target_api(client, app, repo, admin, fake_report):
+def test_target_api(client, app, repo, admin, fake_report, share):
     account(repo, "user1")
     account(repo, "wait1", "pending")
     user, pending = login(client, "user1"), login(client, "wait1")
@@ -449,8 +452,15 @@ def test_target_api(client, app, repo, admin, fake_report):
     assert client.get("/api/v1/terminal/gpu/nas01", headers=auth(user)).status_code == 404
 
     app.state.engine.ingest(fake_report(now=T0, node="fake01"))
-    r = client.get("/api/v1/terminal/gpu/fake01", headers=auth(user))
+    gpu = "/api/v1/terminal/gpu/fake01"
+    assert client.get(gpu, headers=auth(user)).status_code == 404, "미배정 노드는 없는 노드와 같다"
+    assert client.get(gpu, headers=auth(admin)).status_code == 200, "관리자는 미배정 노드도 본다"
+    share(app, "gpu", "fake01", "view")
+    r = client.get(gpu, headers=auth(user))
     assert r.status_code == 200 and r.json()["display_name"] == "Server_1"
+    assert (r.json()["available"], r.json()["reason"]) == (False, tg.NO_ACCESS), "보기 수준"
+    share(app, "gpu", "fake01", "use")
+    assert client.get(gpu, headers=auth(user)).json()["reason"] == "호스트 키가 등록되지 않았다"
 
     wan = TestClient(app, client=WAN)
     r = wan.get(TARGET, headers=auth(user))
@@ -1325,8 +1335,9 @@ def test_node_deletion_removes_ssh_target(client, app, repo, admin, sshd, fake_r
     assert repo.ssh_targets() == {}, "다시 등록되는 노드가 옛 주소·키를 이어받지 않는다"
 
 
-def test_gpu_node_terminal(client, app, repo, admin, sshd, fake_report):
+def test_gpu_node_terminal(client, app, repo, admin, sshd, fake_report, share):
     app.state.engine.ingest(fake_report(now=T0, node="fake01"))
+    share(app, "gpu", "fake01")
     server = sshd(mode="both")
     point(client, admin, server, key="fake01", kind="gpu")
     account(repo, "user1")
@@ -1349,3 +1360,75 @@ def test_kbdint_is_tried_once_per_connection(client, app, repo, admin, sshd):
     ssh_fails(client, user, "인증에 실패했다", password="wrong-pass")
     assert time.monotonic() - started < 5, "제한 시간까지 되풀이하지 않는다"
     assert server.count("kbdint") == 1
+
+
+# ---------------------------------------------------------------------- 서버별 권한 (access.py)
+
+
+def _builtin(client, admin: str) -> dict:
+    return next(
+        g for g in client.get("/api/v1/admin/groups", headers=auth(admin)).json() if g["builtin"]
+    )
+
+
+def _set_builtin_nodes(client, admin: str, nodes: list[dict]) -> None:
+    builtin = _builtin(client, admin)
+    r = client.put(
+        f"/api/v1/admin/groups/{builtin['id']}/nodes", json={"nodes": nodes}, headers=auth(admin)
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_hidden_and_view_only_nodes_cannot_open_a_terminal(client, app, repo, admin, sshd):
+    """보지 못하는 노드는 없는 노드와 같이 4404, 보기 수준이면 4403 이다. 관리자는 미배정 노드도 연다."""
+    server = sshd(mode="password")
+    point(client, admin, server)
+    account(repo, "user1")
+    user = login(client, "user1")
+
+    _set_builtin_nodes(client, admin, [])
+    refused_before_ssh(client, user, 4404, "노드가 없다: nas01")
+    with client.websocket_connect(WS) as ws:
+        open_terminal(ws, admin)
+
+    _set_builtin_nodes(client, admin, [{"kind": "storage", "key": "nas01", "level": "view"}])
+    refused_before_ssh(client, user, 4403, tg.NO_ACCESS)
+    assert server.count("begin") == 1, "권한이 없으면 노드에 접속하지 않는다 (관리자 접속 하나뿐)"
+
+    _set_builtin_nodes(client, admin, [{"kind": "storage", "key": "nas01", "level": "use"}])
+    with client.websocket_connect(WS) as ws:
+        open_terminal(ws, user)
+
+
+def test_losing_access_closes_open_terminals_right_away(client, app, repo, admin, sshd):
+    """그룹을 고치면 열린 터미널이 30초를 기다리지 않고 권한을 다시 본다. 보기로 내려가도 닫힌다."""
+    server = sshd(mode="password")
+    point(client, admin, server)
+    user_id = account(repo, "user1")
+    user = login(client, "user1")
+    r = client.post("/api/v1/admin/groups", json={"name": "스토리지팀"}, headers=auth(admin))
+    team = r.json()["id"]
+    client.put(
+        f"/api/v1/admin/groups/{team}/members", json={"account_ids": [user_id]}, headers=auth(admin)
+    )
+    nodes = {"nodes": [{"kind": "storage", "key": "nas01", "level": "use"}]}
+    client.put(f"/api/v1/admin/groups/{team}/nodes", json=nodes, headers=auth(admin))
+    _set_builtin_nodes(client, admin, [{"kind": "storage", "key": "nas01", "level": "view"}])
+
+    with client.websocket_connect(WS) as ws:
+        open_terminal(ws, user)
+        started = time.monotonic()
+        r = client.put(
+            f"/api/v1/admin/groups/{team}/members", json={"account_ids": []}, headers=auth(admin)
+        )
+        assert r.status_code == 200
+        refused(ws, 4403, terminal_api.ACCESS_ENDED)
+        assert time.monotonic() - started < 5, "주기(30초)를 기다리지 않는다"
+
+    client.put(
+        f"/api/v1/admin/groups/{team}/members", json={"account_ids": [user_id]}, headers=auth(admin)
+    )
+    with client.websocket_connect(WS) as ws:
+        open_terminal(ws, user)
+        assert client.delete(f"/api/v1/admin/groups/{team}", headers=auth(admin)).status_code == 204
+        refused(ws, 4403, terminal_api.ACCESS_ENDED)

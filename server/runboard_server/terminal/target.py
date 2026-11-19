@@ -19,6 +19,7 @@ DEFAULT_PORT = 22
 
 DISABLED = "터미널을 쓰지 않도록 설정돼 있다"
 OUTSIDE = "외부망에서는 터미널을 열 수 없다"
+NO_ACCESS = "이 서버의 터미널을 열 권한이 없다"
 NO_ADDRESS = "노드 주소가 없다"
 BAD_ADDRESS = "보고된 주소를 쓸 수 없다"
 NO_KEY = "호스트 키가 등록되지 않았다"
@@ -100,10 +101,12 @@ def resolve(
     reported_ip: str | None,
     ssh: SshTarget | None,
     client_host: str | None,
+    allowed: bool = True,
 ) -> TerminalTarget:
-    """터미널을 열 수 있는가. 까닭은 먼저 걸린 하나: 설정 → 브라우저 주소 → 노드 주소 → 호스트 키.
+    """터미널을 열 수 있는가. 까닭은 먼저 걸린 하나: 설정 → 브라우저 주소 → 권한 → 노드 주소 → 호스트 키.
 
-    client_host 는 서버가 본 브라우저의 접속 주소다 (X-Forwarded-For 는 보지 않는다).
+    client_host 는 서버가 본 브라우저의 접속 주소다 (X-Forwarded-For 는 보지 않는다). allowed 는 그 계정이 이 노드에
+    사용(use) 수준인가다 (access.py). WebSocket 은 계정을 알기 전에 설정·브라우저 주소를 먼저 보므로 같은 순서다.
     """
     host, problem = node_host(cfg, reported_ip, ssh)
     pinned = ssh is not None and bool(ssh.host_key)
@@ -111,6 +114,8 @@ def resolve(
         reason = DISABLED
     elif not in_networks(client_host, cfg.allowed_clients):
         reason = OUTSIDE
+    elif not allowed:
+        reason = NO_ACCESS
     elif problem is not None:
         reason = problem
     elif not pinned:

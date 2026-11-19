@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from runboard_common.schemas import ReportError
 from runboard_common.storage import ArrayReport, DirUsage, DiskReport, NetReport, VolumeReport
-from runboard_server.views import NoticeOut
+from runboard_server.views import AccessLevel, NoticeOut
 
 Health = Literal["ok", "warn", "crit"]
 
@@ -94,6 +94,9 @@ class StorageNodeOut(BaseModel):
     arrays: list[StorageArrayOut]
     nets: list[NetReport]
     dirs: list[DirUsage]
+    access: AccessLevel = Field(
+        default="use", description="이 노드에 대한 내 수준. view 는 보기만, use 는 터미널도 연다"
+    )
 
 
 class StorageSummary(BaseModel):

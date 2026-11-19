@@ -22,6 +22,7 @@ from sqlalchemy.orm import sessionmaker
 
 from runboard_common.schemas import GpuReport, NodeInfo
 from runboard_common.storage import StorageNodeInfo, StorageReport
+from runboard_server.access import BUILTIN_NAME, BUILTIN_NOTE, GroupEntry, GroupNode
 from runboard_server.accounts import Account, AccountSession, Credentials
 from runboard_server.core.history import BUCKET_S, Point, Sample, aggregate, bucket_start
 from runboard_server.core.sessions import Session, Workload
@@ -33,6 +34,9 @@ from runboard_server.db.models import (
     GpuRow,
     GpuSample5mRow,
     GpuSampleRow,
+    GroupMemberRow,
+    GroupNodeRow,
+    GroupRow,
     NodeRow,
     NoticeRow,
     ServiceRow,
@@ -69,6 +73,7 @@ _POINT_FIELDS = [f.name for f in dataclasses.fields(Point) if f.name != "ts"]  #
 _ADDED_COLUMNS = {
     "nodes": {"hostname": "VARCHAR(64)", "display_name": "VARCHAR(64)", "seq": "INTEGER"},
     "gpu_samples": {"occupied": "BOOLEAN"},
+    "users": {"account_id": "INTEGER REFERENCES accounts(id) ON DELETE SET NULL"},
 }
 
 
@@ -161,6 +166,24 @@ def _ssh_target(row: SshTargetRow) -> SshTarget:
 
 def _delete_ssh_target(kind: str, key: str):
     return delete(SshTargetRow).where(SshTargetRow.kind == kind, SshTargetRow.key == key)
+
+
+def _delete_group_nodes(kind: str, key: str):
+    """노드를 지울 때 그 노드의 그룹 배정도 지운다 (같은 식별자로 다시 등록되는 노드가 권한을 이어받지 않게)."""
+    return delete(GroupNodeRow).where(GroupNodeRow.kind == kind, GroupNodeRow.node_key == key)
+
+
+BUILTIN_MEMBERS = "'전체' 그룹에는 승인된 계정이 모두 들어 있다. 구성원을 따로 정하지 않는다"
+
+
+def _missing_accounts(db: OrmSession, account_ids: Collection[int]) -> None:
+    """없는 계정 id 가 있으면 Invalid (422)."""
+    if not account_ids:
+        return
+    found = set(db.scalars(select(AccountRow.id).where(AccountRow.id.in_(account_ids))))
+    missing = sorted(set(account_ids) - found)
+    if missing:
+        raise Invalid(f"없는 계정이다: {missing[0]}")
 
 
 def _entries(model: type[BaseModel], rows: Iterable) -> list:
@@ -451,13 +474,36 @@ class Repository:
             return True
 
     def add_user(self, user: UserEntry) -> None:
-        """맨 뒤에 붙인다 (색 순서도 맨 뒤)."""
+        """맨 뒤에 붙인다 (색 순서도 맨 뒤). 로그인 계정은 잇지 않는다 (link_user_account)."""
         with self._writing() as db:
             last = db.scalar(select(func.max(UserRow.position)))
-            db.add(UserRow(**user.model_dump(), position=0 if last is None else last + 1))
+            row = UserRow(**user.model_dump(exclude={"account_id"}))
+            row.position = 0 if last is None else last + 1
+            db.add(row)
 
     def update_user(self, username: str, fields: UserFields) -> bool:
         return self._update(UserRow, username, fields.model_dump(exclude={"username"}))
+
+    def link_user_account(self, username: str, account_id: int | None) -> bool:
+        """사용자에 로그인 계정을 잇는다 (None 이면 끊는다). 없는 사용자면 False.
+
+        없는 계정이면 Invalid, 그 계정이 다른 사용자에 이어져 있으면 Conflict. 계정 하나에 사용자 하나다.
+        """
+        with self._writing() as db:
+            row = db.get(UserRow, username)
+            if row is None:
+                return False
+            if account_id is not None:
+                _missing_accounts(db, [account_id])
+                other = db.scalar(
+                    select(UserRow.username).where(
+                        UserRow.account_id == account_id, UserRow.username != username
+                    )
+                )
+                if other is not None:
+                    raise Conflict(f"{other} 사용자에 이미 연결된 계정이다")
+            row.account_id = account_id
+            return True
 
     def delete_user(self, username: str) -> bool:
         """담당 서비스는 담당자가 비워진다 (외래 키)."""
@@ -485,6 +531,172 @@ class Repository:
 
     def delete_service(self, service_id: int) -> bool:
         return self._delete(ServiceRow, service_id)
+
+    # ------------------------------------------------------------------ 서버별 권한 (access.py, 관리 API)
+
+    def load_groups(self) -> list[GroupEntry]:
+        """그룹 전부와 구성원·노드. 손으로 고쳐 값이 틀린 노드 행은 경고만 남기고 건너뛴다."""
+        with self._sessions() as db:
+            rows = db.scalars(select(GroupRow).order_by(GroupRow.id)).all()
+            members: dict[int, list[int]] = defaultdict(list)
+            for group_id, account_id in db.execute(
+                select(GroupMemberRow.group_id, GroupMemberRow.account_id).order_by(
+                    GroupMemberRow.account_id
+                )
+            ):
+                members[group_id].append(account_id)
+            nodes: dict[int, list[GroupNode]] = defaultdict(list)
+            for r in db.scalars(
+                select(GroupNodeRow).order_by(GroupNodeRow.kind, GroupNodeRow.node_key)
+            ):
+                try:
+                    nodes[r.group_id].append(GroupNode(kind=r.kind, key=r.node_key, level=r.level))
+                except ValidationError as exc:
+                    log.warning("group_nodes 행을 건너뛴다 (값이 올바르지 않다): %s", exc)
+            return [
+                GroupEntry(
+                    id=r.id,
+                    name=r.name,
+                    note=r.note,
+                    builtin=bool(r.builtin),
+                    created_ts=r.created_ts,
+                    member_ids=[] if r.builtin else members[r.id],
+                    nodes=nodes[r.id],
+                )
+                for r in rows
+            ]
+
+    def ensure_builtin_group(self, now: float) -> tuple[int, int] | None:
+        """'전체' 그룹이 없으면 만든다. 이미 있으면 None.
+
+        그룹이 하나도 없던 DB(서버별 권한이 생기기 전의 DB, 빈 DB)면 그때 있던 노드를 모두 사용 수준으로 넣고
+        (GPU 노드 수, 스토리지 노드 수)를 돌려준다. 올린 직후의 화면이 전과 같게 하려는 것이다. 그 뒤로 처음 보고하는
+        노드는 미배정이다. 같은 이름의 보통 그룹이 있으면(DB 를 손으로 고친 경우) 그 그룹을 '전체' 그룹으로 바꾼다.
+        """
+        with self._sessions.begin() as db:
+            if db.scalar(select(GroupRow.id).where(GroupRow.builtin.is_(True)).limit(1)):
+                return None
+            named = db.scalar(select(GroupRow).where(GroupRow.name == BUILTIN_NAME))
+            if named is not None:
+                log.warning("'%s' 그룹을 승인된 계정 모두의 그룹으로 바꾼다", BUILTIN_NAME)
+                named.builtin = True
+                db.execute(delete(GroupMemberRow).where(GroupMemberRow.group_id == named.id))
+                return (0, 0)
+            first = not db.scalar(select(func.count()).select_from(GroupRow))
+            row = GroupRow(name=BUILTIN_NAME, note=BUILTIN_NOTE, builtin=True, created_ts=now)
+            db.add(row)
+            db.flush()
+            if not first:
+                return (0, 0)
+            gpu = list(db.scalars(select(NodeRow.name).order_by(NodeRow.name)))
+            storage = list(db.scalars(select(StorageNodeRow.key).order_by(StorageNodeRow.key)))
+            db.add_all(
+                GroupNodeRow(
+                    group_id=row.id,
+                    kind=kind,
+                    node_key=key,
+                    level="use",
+                    added_ts=now,
+                    added_by=None,
+                )
+                for kind, keys in (("gpu", gpu), ("storage", storage))
+                for key in keys
+            )
+            return (len(gpu), len(storage))
+
+    def create_group(self, name: str, note: str | None, now: float) -> GroupEntry:
+        with self._writing() as db:
+            row = GroupRow(name=name, note=note, builtin=False, created_ts=now)
+            db.add(row)
+            db.flush()
+            return GroupEntry(id=row.id, name=name, note=note, builtin=False, created_ts=now)
+
+    def update_group(self, group_id: int, name: str, note: str | None) -> bool:
+        """이름·메모를 바꾼다. '전체' 그룹의 이름은 바꾸지 못한다 (Conflict). 없는 그룹이면 False."""
+        with self._writing() as db:
+            row = db.get(GroupRow, group_id)
+            if row is None:
+                return False
+            if row.builtin and name != row.name:
+                raise Conflict(f"'{row.name}' 그룹의 이름은 바꿀 수 없다")
+            row.name = name
+            row.note = note
+            return True
+
+    def delete_group(self, group_id: int) -> bool:
+        """구성원·노드 배정은 외래 키로 함께 지워진다. '전체' 그룹은 지우지 못한다 (Conflict)."""
+        with self._writing() as db:
+            row = db.get(GroupRow, group_id)
+            if row is None:
+                return False
+            if row.builtin:
+                raise Conflict(f"'{row.name}' 그룹은 지울 수 없다")
+            db.delete(row)
+            return True
+
+    def set_group_members(
+        self, group_id: int, account_ids: Collection[int], now: float, actor_login: str | None
+    ) -> bool:
+        """구성원을 account_ids 로 바꾼다. 없는 그룹이면 False, 없는 계정이면 Invalid, '전체' 그룹이면 Conflict."""
+        wanted = set(account_ids)
+        with self._writing() as db:
+            row = db.get(GroupRow, group_id)
+            if row is None:
+                return False
+            if row.builtin:
+                raise Conflict(BUILTIN_MEMBERS)
+            _missing_accounts(db, wanted)
+            have = set(
+                db.scalars(
+                    select(GroupMemberRow.account_id).where(GroupMemberRow.group_id == group_id)
+                )
+            )
+            if have - wanted:
+                db.execute(
+                    delete(GroupMemberRow).where(
+                        GroupMemberRow.group_id == group_id,
+                        GroupMemberRow.account_id.in_(have - wanted),
+                    )
+                )
+            db.add_all(
+                GroupMemberRow(group_id=group_id, account_id=a, added_ts=now, added_by=actor_login)
+                for a in sorted(wanted - have)
+            )
+            return True
+
+    def set_group_nodes(
+        self, group_id: int, nodes: Iterable[GroupNode], now: float, actor_login: str | None
+    ) -> bool:
+        """그룹의 노드와 수준을 nodes 로 바꾼다. 남는 노드의 배정 시각은 그대로다. 없는 그룹이면 False.
+
+        노드가 있는지는 관리 API 가 엔진 락 안에서 본다 (노드 삭제와 엇갈리지 않게).
+        """
+        wanted = {(n.kind, n.key): n.level for n in nodes}
+        with self._writing() as db:
+            if db.get(GroupRow, group_id) is None:
+                return False
+            current = {
+                (r.kind, r.node_key): r
+                for r in db.scalars(select(GroupNodeRow).where(GroupNodeRow.group_id == group_id))
+            }
+            for node, r in current.items():
+                if node not in wanted:
+                    db.delete(r)
+                elif r.level != wanted[node]:
+                    r.level = wanted[node]
+            db.add_all(
+                GroupNodeRow(
+                    group_id=group_id,
+                    kind=kind,
+                    node_key=key,
+                    level=level,
+                    added_ts=now,
+                    added_by=actor_login,
+                )
+                for (kind, key), level in wanted.items()
+                if (kind, key) not in current
+            )
+            return True
 
     # ------------------------------------------------------------------ 공지 (관리 API)
 
@@ -523,14 +735,15 @@ class Repository:
                 row.display_name = display_name
 
     def delete_node(self, key: str) -> None:
-        """nodes·gpus 행과 터미널 접속 정보(ssh_targets)를 지운다. 작업·세션·샘플은 이력이라 남긴다.
+        """nodes·gpus 행과 터미널 접속 정보(ssh_targets)·그룹 배정(group_nodes)을 지운다. 작업·세션·샘플은 이력이라 남긴다.
 
-        같은 식별자로 다시 등록되는 노드가 옛 주소·호스트 키를 이어받지 않게 한 트랜잭션에서 지운다.
+        같은 식별자로 다시 등록되는 노드가 옛 주소·호스트 키·권한을 이어받지 않게 한 트랜잭션에서 지운다.
         """
         with self._sessions.begin() as db:
             db.execute(delete(GpuRow).where(GpuRow.node_name == key))
             db.execute(delete(NodeRow).where(NodeRow.name == key))
             db.execute(_delete_ssh_target("gpu", key))
+            db.execute(_delete_group_nodes("gpu", key))
 
     # ------------------------------------------------------------------ 스토리지 노드 (storage/)
 
@@ -593,10 +806,13 @@ class Repository:
                 row.display_name = display_name
 
     def delete_storage_node(self, key: str) -> None:
-        """노드 행과 터미널 접속 정보(ssh_targets)를 한 트랜잭션에서 지운다. 5분 버킷은 이력이라 보존 기간까지 남긴다."""
+        """노드 행과 터미널 접속 정보(ssh_targets)·그룹 배정(group_nodes)을 한 트랜잭션에서 지운다. 5분 버킷은 이력이라
+        보존 기간까지 남긴다.
+        """
         with self._sessions.begin() as db:
             db.execute(delete(StorageNodeRow).where(StorageNodeRow.key == key))
             db.execute(_delete_ssh_target("storage", key))
+            db.execute(_delete_group_nodes("storage", key))
 
     def write_storage_bucket(
         self,
@@ -832,6 +1048,7 @@ class Repository:
         """있는 필드만 바꾼다. 역할 변경은 관리자 행을 먼저 잠그고 마지막 관리자를 못 내리게 한다.
 
         대기자 → 이용자·관리자는 승인 시각·승인자를, → 대기자는 그 둘을 비운다. 없는 계정이면 None.
+        group_ids 가 있으면 계정이 든 그룹을 같은 트랜잭션에서 바꾼다 (승인할 때 그룹을 같이 정한다).
         """
         with self._writing() as db:
             if "role" in changes:
@@ -858,7 +1075,40 @@ class Repository:
                 row.affiliation = changes["affiliation"]
             if "email" in changes:
                 row.email = changes["email"]
+            if "group_ids" in changes:
+                self._set_account_groups(
+                    db, account_id, changes["group_ids"], now=now, actor_login=actor_login
+                )
             return Account.from_row(row)
+
+    @staticmethod
+    def _set_account_groups(
+        db: OrmSession, account_id: int, group_ids: Collection[int], *, now: float, actor_login
+    ) -> None:
+        """계정이 든 그룹을 group_ids 로 바꾼다. 없는 그룹이나 '전체' 그룹이면 Invalid."""
+        wanted = set(group_ids)
+        groups = list(db.scalars(select(GroupRow).where(GroupRow.id.in_(wanted)))) if wanted else []
+        missing = sorted(wanted - {g.id for g in groups})
+        if missing:
+            raise Invalid(f"없는 그룹이다: {missing[0]}")
+        if any(g.builtin for g in groups):
+            raise Invalid(BUILTIN_MEMBERS)
+        have = set(
+            db.scalars(
+                select(GroupMemberRow.group_id).where(GroupMemberRow.account_id == account_id)
+            )
+        )
+        if have - wanted:
+            db.execute(
+                delete(GroupMemberRow).where(
+                    GroupMemberRow.account_id == account_id,
+                    GroupMemberRow.group_id.in_(have - wanted),
+                )
+            )
+        db.add_all(
+            GroupMemberRow(group_id=g, account_id=account_id, added_ts=now, added_by=actor_login)
+            for g in sorted(wanted - have)
+        )
 
     def delete_account(self, account_id: int) -> bool:
         """관리자 행을 먼저 잠그고 마지막 관리자는 못 지우게 한다. 세션은 외래 키로 함께 지워진다."""
@@ -1026,8 +1276,12 @@ class Repository:
     # ------------------------------------------------------------------ 이력 조회
 
     def has_gpu(self, gpu_uuid: str) -> bool:
+        return self.gpu_node(gpu_uuid) is not None
+
+    def gpu_node(self, gpu_uuid: str) -> str | None:
+        """GPU 가 속한 노드의 식별자 (gpus 표). 모르는 GPU 면 None."""
         with self._sessions() as db:
-            return db.get(GpuRow, gpu_uuid) is not None
+            return db.scalar(select(GpuRow.node_name).where(GpuRow.uuid == gpu_uuid))
 
     def node_gpus(self, key: str) -> list[GpuReport]:
         """노드의 GPU (gpus 표, index 순). 지금 보고에서 빠진 GPU 도 들어 있다. 측정값은 비어 있다.

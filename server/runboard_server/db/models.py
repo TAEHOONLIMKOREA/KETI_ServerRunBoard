@@ -276,9 +276,14 @@ class SshTargetRow(Base):
 
 
 class UserRow(Base):
-    """등록 사용자. position 순서대로 앞 8명이 대시보드 고유색을 받는다."""
+    """등록 사용자. position 순서대로 앞 8명이 대시보드 고유색을 받는다.
+
+    account_id 는 이 사용자(Linux 계정)에 연결된 로그인 계정이다. 계정 하나에 사용자 하나이고(유일 인덱스, NULL 은 여럿),
+    계정을 지우면 비워진다. 관리 API PUT /admin/users/{username}/account 로만 바꾼다.
+    """
 
     __tablename__ = "users"
+    __table_args__ = (Index("uq_users_account", "account_id", unique=True),)
 
     username: Mapped[str] = mapped_column(String(64), primary_key=True)
     display_name: Mapped[str | None] = mapped_column(String(64))
@@ -286,6 +291,7 @@ class UserRow(Base):
     slack_id: Mapped[str | None] = mapped_column(String(64))
     aliases: Mapped[list[str]] = mapped_column(JSON, default=list)
     position: Mapped[int] = mapped_column(Integer, default=0)
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id", ondelete="SET NULL"))
 
 
 class ServiceRow(Base):
@@ -354,3 +360,56 @@ class AuthSessionRow(Base):
     expires_ts: Mapped[float] = mapped_column(Float)
     ip: Mapped[str | None] = mapped_column(String(64))
     user_agent: Mapped[str | None] = mapped_column(Clipped(200))
+
+
+# ---------------------------------------------------------------------- 서버별 권한 (access.py)
+
+
+class GroupRow(Base):
+    """서버를 함께 보유하는 단위 (팀, 과제). builtin 은 '전체' 그룹 하나뿐이고 승인된 계정 모두가 구성원이다
+    (group_members 에 행을 두지 않는다). 이름은 대소문자를 가리지 않고 겹치지 않는다 (관리 API 가 본다).
+    """
+
+    __tablename__ = "groups"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    note: Mapped[str | None] = mapped_column(String(200))
+    builtin: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_ts: Mapped[float] = mapped_column(Float)
+
+
+class GroupMemberRow(Base):
+    """그룹의 구성원 (로그인 계정). 그룹이나 계정을 지우면 함께 지워진다."""
+
+    __tablename__ = "group_members"
+    __table_args__ = (Index("ix_group_members_account", "account_id"),)
+
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True
+    )
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    added_ts: Mapped[float] = mapped_column(Float)
+    added_by: Mapped[str | None] = mapped_column(String(32))  # 넣은 관리자의 login_id
+
+
+class GroupNodeRow(Base):
+    """그룹에 배정한 노드와 수준 (view 보기, use 사용). 노드는 (종류, 식별자)로 가리킨다.
+
+    GPU 노드와 스토리지 노드가 다른 표라 외래 키가 없다. 노드를 지울 때 저장소가 노드 행과 한 트랜잭션에서 지운다
+    (같은 식별자로 다시 등록되는 노드가 권한을 이어받지 않게).
+    """
+
+    __tablename__ = "group_nodes"
+    __table_args__ = (Index("ix_group_nodes_node", "kind", "node_key"),)
+
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True
+    )
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # gpu | storage
+    node_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    level: Mapped[str] = mapped_column(String(8))  # view | use
+    added_ts: Mapped[float] = mapped_column(Float)
+    added_by: Mapped[str | None] = mapped_column(String(32))

@@ -5,7 +5,8 @@
 노드는 이미 DB 에 있으므로 목록, 화면 이름 변경과 삭제만 한다. GPU 노드와 스토리지 노드를 함께 다루고
 식별자가 두 종류에서 겹칠 수 있어 ?kind=gpu|storage 로 가린다.
 노드의 터미널 접속 정보(ssh_targets)도 여기서 고친다: SSH 주소·포트, 호스트 키 등록·초기화.
-router 전체에 require_admin 을 걸어 관리자만 쓴다 (계정 API 는 api/accounts.py).
+서버별 권한(그룹·구성원·그룹의 서버)도 DB 에 쓰고 다시 읽어 권한 사본(access.py)에 넣는다. 사용자에 로그인 계정을
+잇는 것도 여기다. router 전체에 require_admin 을 걸어 관리자만 쓴다 (계정 API 는 api/accounts.py).
 """
 
 from __future__ import annotations
@@ -19,13 +20,15 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from runboard_server.api.accounts import require_admin
+from runboard_server.access import AccessControl, GroupEntry, GroupNode
+from runboard_server.api.accounts import AdminAccount, reload_access, require_admin
 from runboard_server.errors import Conflict
 from runboard_server.notices import NoticeEntry, NoticeFields
 from runboard_server.registry import (
     Registry,
     ServiceEntry,
     ServiceFields,
+    Text,
     UserEntry,
     UserFields,
     check_chars,
@@ -61,6 +64,55 @@ class NodeRename(BaseModel):
         if not value:
             raise ValueError("화면 이름을 적는다")
         return check_chars(value, "화면 이름")
+
+
+class GroupFields(BaseModel):
+    name: str = Field(max_length=64)
+    note: Text = Field(default=None, max_length=200)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("그룹 이름을 적는다")
+        return check_chars(value, "그룹 이름")
+
+    @field_validator("note")
+    @classmethod
+    def _note(cls, value: str | None) -> str | None:
+        return None if value is None else check_chars(value, "메모")
+
+
+class GroupMembers(BaseModel):
+    account_ids: list[int] = Field(max_length=10_000, description="구성원 계정 id 전부")
+
+    @field_validator("account_ids")
+    @classmethod
+    def _ids(cls, value: list[int]) -> list[int]:
+        if any(not 1 <= a <= 2_147_483_647 for a in value):
+            raise ValueError("계정 번호가 올바르지 않다")
+        return sorted(set(value))
+
+
+class GroupNodes(BaseModel):
+    nodes: list[GroupNode] = Field(max_length=10_000, description="그룹의 노드 전부와 수준")
+
+    @field_validator("nodes")
+    @classmethod
+    def _unique(cls, value: list[GroupNode]) -> list[GroupNode]:
+        seen: set[tuple[str, str]] = set()
+        for n in value:
+            if (n.kind, n.key) in seen:
+                raise ValueError(f"같은 노드가 두 번 있다: {n.key}")
+            seen.add((n.kind, n.key))
+        return value
+
+
+class UserAccountLink(BaseModel):
+    account_id: int | None = Field(
+        default=None, ge=1, le=2_147_483_647, description="잇는 로그인 계정. null 이면 끊는다"
+    )
 
 
 class SshAddress(BaseModel):
@@ -110,10 +162,14 @@ def _registry(request: Request) -> Registry:
     return request.app.state.engine.registry
 
 
-def _reload(request: Request) -> Registry:
+def _reload(request: Request, reclassify: bool = True) -> Registry:
     registry = _repo(request).load_registry()
-    request.app.state.engine.set_registry(registry)
+    request.app.state.engine.set_registry(registry, reclassify=reclassify)
     return registry
+
+
+def _access(request: Request) -> AccessControl:
+    return request.app.state.access
 
 
 def _not_found(subject: str, key: object) -> HTTPException:
@@ -150,18 +206,32 @@ def create_user(user: UserEntry, request: Request) -> UserEntry:
         raise Conflict(f"이미 등록된 사용자다: {user.username}")
     _check_names(registry, user.username, [user.username, *user.aliases])
     repo.add_user(user)
-    _reload(request)
-    return user
+    return _reload(request).user(user.username) or user
 
 
 @router.put("/users/{username}", response_model=UserEntry)
 def update_user(username: str, fields: UserFields, request: Request) -> UserEntry:
+    """로그인 계정 연결(account_id)은 그대로다."""
     repo = _repo(request)
     _check_names(_registry(request), username, fields.aliases)
     if not repo.update_user(username, fields):
         raise _not_found("사용자가", username)
-    _reload(request)
-    return UserEntry(username=username, **fields.model_dump())
+    return _reload(request).user(username) or UserEntry(username=username, **fields.model_dump())
+
+
+@router.put("/users/{username}/account", response_model=UserEntry)
+def link_user_account(username: str, body: UserAccountLink, request: Request) -> UserEntry:
+    """사용자(Linux 계정)에 로그인 계정을 잇는다. 계정 하나에 사용자 하나다 (다른 사용자에 이어져 있으면 409).
+
+    소유자 판정과는 상관없어 열린 작업을 다시 판정하지 않는다. GPU 예약(설계 문서)이 이 연결을 쓴다.
+    """
+    if not _repo(request).link_user_account(username, body.account_id):
+        raise _not_found("사용자가", username)
+    user = _reload(request, reclassify=False).user(username)
+    if user is None:  # 그사이 지워졌다
+        raise _not_found("사용자가", username)
+    log.info("사용자 %s 계정 연결: %s", username, body.account_id or "없음")
+    return user
 
 
 @router.delete("/users/{username}", status_code=204, response_class=Response)
@@ -220,6 +290,95 @@ def delete_service(service_id: RowId, request: Request) -> Response:
         raise _not_found("서비스가", service_id)
     _reload(request)
     return Response(status_code=204)
+
+
+# ---------------------------------------------------------------------- 서버별 권한 (그룹)
+
+
+def _group(request: Request, group_id: int) -> GroupEntry:
+    group = _access(request).group(group_id)
+    if group is None:
+        raise _not_found("그룹이", group_id)
+    return group
+
+
+def _check_group_name(request: Request, name: str, group_id: int | None) -> None:
+    """그룹 이름은 대소문자를 가리지 않고 겹치지 않는다."""
+    for other in _access(request).groups:
+        if other.id != group_id and other.name.lower() == name.lower():
+            raise Conflict(f"같은 이름의 그룹이 이미 있다: {other.name}")
+
+
+@router.get("/groups", response_model=list[GroupEntry])
+def list_groups(request: Request) -> list[GroupEntry]:
+    """'전체' 그룹이 먼저, 그다음 이름 순."""
+    return list(_access(request).groups)
+
+
+@router.post("/groups", response_model=GroupEntry, status_code=201)
+def create_group(body: GroupFields, request: Request, admin: AdminAccount) -> GroupEntry:
+    repo = _repo(request)
+    _check_group_name(request, body.name, None)
+    created = repo.create_group(body.name, body.note, request.app.state.engine.clock())
+    reload_access(request)
+    log.info("그룹 추가: %s (관리자 %s)", body.name, admin.login_id)
+    return _access(request).group(created.id) or created
+
+
+@router.put("/groups/{group_id}", response_model=GroupEntry)
+def update_group(group_id: RowId, body: GroupFields, request: Request) -> GroupEntry:
+    """이름·메모. '전체' 그룹의 이름은 바꾸지 못한다 (409)."""
+    repo = _repo(request)
+    _check_group_name(request, body.name, group_id)
+    if not repo.update_group(group_id, body.name, body.note):
+        raise _not_found("그룹이", group_id)
+    reload_access(request)
+    return _group(request, group_id)
+
+
+@router.delete("/groups/{group_id}", status_code=204, response_class=Response)
+def delete_group(group_id: RowId, request: Request, admin: AdminAccount) -> Response:
+    """구성원과 노드 배정도 지운다. 그 그룹으로만 보던 노드는 그 구성원에게 보이지 않는다. '전체' 그룹은 409."""
+    if not _repo(request).delete_group(group_id):
+        raise _not_found("그룹이", group_id)
+    reload_access(request)
+    log.info("그룹 삭제: %d (관리자 %s)", group_id, admin.login_id)
+    return Response(status_code=204)
+
+
+@router.put("/groups/{group_id}/members", response_model=GroupEntry)
+def set_group_members(
+    group_id: RowId, body: GroupMembers, request: Request, admin: AdminAccount
+) -> GroupEntry:
+    """구성원 전부를 바꾼다. 없는 계정은 422, '전체' 그룹은 409 (승인된 계정 모두가 구성원이다)."""
+    repo = _repo(request)
+    now = request.app.state.engine.clock()
+    if not repo.set_group_members(group_id, body.account_ids, now, admin.login_id):
+        raise _not_found("그룹이", group_id)
+    reload_access(request)
+    return _group(request, group_id)
+
+
+@router.put("/groups/{group_id}/nodes", response_model=GroupEntry)
+def set_group_nodes(
+    group_id: RowId, body: GroupNodes, request: Request, admin: AdminAccount
+) -> GroupEntry:
+    """그룹의 노드 전부와 수준(view 보기, use 사용)을 바꾼다. 없는 노드는 422.
+
+    노드 삭제와 같은 엔진 락 안에서 확인하고 쓴다. 확인과 쓰기 사이에 삭제가 끼면 지워진 노드의 배정이 남아, 같은
+    식별자로 다시 등록되는 노드가 권한을 이어받는다 (두 엔진은 락을 같이 쓴다).
+    """
+    repo = _repo(request)
+    state = request.app.state
+    engines = {"gpu": state.engine, "storage": state.storage}
+    with state.engine.lock:
+        for n in body.nodes:
+            if not engines[n.kind].has_node(n.key):
+                raise HTTPException(status_code=422, detail=f"노드가 없다: {n.key}")
+        if not repo.set_group_nodes(group_id, body.nodes, state.engine.clock(), admin.login_id):
+            raise _not_found("그룹이", group_id)
+    reload_access(request)
+    return _group(request, group_id)
 
 
 # ---------------------------------------------------------------------- 공지
@@ -294,6 +453,11 @@ def _with_ssh(brief: NodeBrief, target: SshTarget | None) -> NodeBrief:
     )
 
 
+def _with_groups(request: Request, brief: NodeBrief) -> NodeBrief:
+    """노드를 배정한 그룹 (권한 사본에서). 비면 미배정이다."""
+    return brief.model_copy(update={"groups": _access(request).node_groups(brief.kind, brief.key)})
+
+
 def _save_ssh(nodes, key: str, save: Callable[[], SshTarget]) -> NodeBrief:
     """노드가 있을 때만 터미널 접속 정보를 쓰고(save) 노드 한 줄에 채운다. 없으면 쓰지 않고 404.
 
@@ -311,14 +475,12 @@ def _save_ssh(nodes, key: str, save: Callable[[], SshTarget]) -> NodeBrief:
 def list_nodes(request: Request) -> list[NodeBrief]:
     """화면 이름·식별자·연결 상태만 담은 목록. GPU 노드(대시보드 순서) 다음에 스토리지 노드(같은 규칙).
 
-    ssh_* 는 엔진 락을 놓은 뒤 DB 에서 한 번에 읽어 채운다.
+    ssh_* 는 엔진 락을 놓은 뒤 DB 에서 한 번에 읽어 채우고, groups 는 권한 사본에서 채운다.
     """
     briefs = request.app.state.engine.node_list() + request.app.state.storage.node_list()
     repo = request.app.state.repo
-    if repo is None or not briefs:
-        return briefs
-    targets = repo.ssh_targets()
-    return [_with_ssh(b, targets.get((b.kind, b.key))) for b in briefs]
+    targets = repo.ssh_targets() if repo is not None and briefs else {}
+    return [_with_groups(request, _with_ssh(b, targets.get((b.kind, b.key)))) for b in briefs]
 
 
 @router.patch("/nodes/{key}", response_model=NodeBrief)
@@ -328,18 +490,20 @@ def rename_node(key: str, body: NodeRename, request: Request, kind: NodeKind = N
     if out is None:
         raise _not_found("노드가", key)
     repo = request.app.state.repo
-    return _with_ssh(out, repo.ssh_target(kind, key) if repo is not None else None)
+    out = _with_ssh(out, repo.ssh_target(kind, key) if repo is not None else None)
+    return _with_groups(request, out)
 
 
 @router.delete("/nodes/{key}", status_code=204, response_class=Response)
 def delete_node(key: str, request: Request, kind: NodeKind = None) -> Response:
-    """끊긴 노드만 지운다. 그 에이전트가 다시 보고하면 새 Server_n·Storage_n 으로 다시 등록된다.
+    """끊긴 노드만 지운다. 그 에이전트가 다시 보고하면 새 Server_n·Storage_n 으로 다시 등록된다 (미배정으로).
 
-    터미널 접속 정보(주소·호스트 키)도 같이 지운다 (저장소가 노드 행과 한 트랜잭션에서).
+    터미널 접속 정보(주소·호스트 키)와 그룹 배정도 같이 지운다 (저장소가 노드 행과 한 트랜잭션에서).
     """
     _, nodes = _nodes_of(request, key, kind)
     if not nodes.delete_node(key):
         raise _not_found("노드가", key)
+    reload_access(request)
     return Response(status_code=204)
 
 
@@ -353,7 +517,7 @@ def set_node_ssh(key: str, body: SshAddress, request: Request, kind: NodeKind = 
     kind, nodes = _nodes_of(request, key, kind)
     brief = _save_ssh(nodes, key, lambda: repo.set_ssh_address(kind, key, body.host, body.port))
     log.info("노드 %s(%s) SSH 주소: %s:%s", key, kind, body.host or "보고된 IP", body.port or 22)
-    return brief
+    return _with_groups(request, brief)
 
 
 @router.post("/nodes/{key}/ssh-key", response_model=NodeBrief)
@@ -384,7 +548,7 @@ async def pin_node_host_key(key: str, request: Request, kind: NodeKind = None) -
         _save_ssh, nodes, key, lambda: repo.pin_host_key(kind, key, host_key, fingerprint, seen)
     )
     log.info("노드 %s(%s) 호스트 키 등록 (%s:%d): %s", key, kind, host, port, fingerprint)
-    return brief
+    return _with_groups(request, brief)
 
 
 @router.delete("/nodes/{key}/ssh-key", status_code=204, response_class=Response)

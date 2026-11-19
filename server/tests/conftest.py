@@ -25,6 +25,7 @@ from runboard_common.storage import (
     StorageReport,
     VolumeReport,
 )
+from runboard_server.access import BUILTIN_NAME, GroupEntry, GroupNode
 from runboard_server.accounts import Account
 from runboard_server.api.accounts import current_account
 from runboard_server.config import AuthSection, ServerConfig, ServerSection
@@ -99,6 +100,33 @@ def _authorize(app, role: str = "admin", **overrides) -> Account:
 def authorize():
     """app, role 로 로그인을 흉내 내는 함수. 역할 문(require_user·require_admin)을 지나게 한다."""
     return _authorize
+
+
+def _share(app, kind: str, key: str, level: str = "use") -> None:
+    """노드를 '전체' 그룹에 넣는다 (승인된 계정 모두가 본다). 처음 보고한 노드는 미배정이라 이용자에게 보이지 않는다.
+
+    DB 가 있으면 관리 API 와 같은 저장소 메서드로 쓰고 다시 읽는다. 없으면 권한 사본만 바꾼다.
+    """
+    access = app.state.access
+    repo = app.state.repo
+    groups = repo.load_groups() if repo is not None else list(access.groups)
+    builtin = next((g for g in groups if g.builtin), None) or GroupEntry(
+        id=1, name=BUILTIN_NAME, builtin=True, created_ts=T0
+    )
+    nodes = [n for n in builtin.nodes if (n.kind, n.key) != (kind, key)]
+    nodes.append(GroupNode(kind=kind, key=key, level=level))
+    if repo is not None:
+        repo.set_group_nodes(builtin.id, nodes, T0, None)
+        access.set_groups(repo.load_groups())
+    else:
+        others = [g for g in groups if not g.builtin]
+        access.set_groups([builtin.model_copy(update={"nodes": nodes}), *others])
+
+
+@pytest.fixture
+def share():
+    """app, 종류, 식별자[, 수준] 으로 노드를 '전체' 그룹에 넣는 함수 (이용자가 그 노드를 보게)."""
+    return _share
 
 
 @pytest.fixture

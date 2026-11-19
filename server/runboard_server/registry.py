@@ -70,6 +70,11 @@ class UserEntry(UserFields):
     username: str = Field(
         description="대표 이름. 실행 계정명이 이것이나 별칭과 같으면 이 사용자로 인식된다"
     )
+    account_id: int | None = Field(
+        default=None,
+        description="연결된 로그인 계정 (accounts.id). 만들거나 고칠 때 보낸 값은 쓰지 않는다. "
+        "PUT /api/v1/admin/users/{username}/account 로만 바꾼다",
+    )
 
     @field_validator("username")
     @classmethod
@@ -130,6 +135,10 @@ class Registry(BaseModel):
 
     def user(self, username: str) -> UserEntry | None:
         return next((u for u in self.users if u.username == username), None)
+
+    def user_of_account(self, account_id: int) -> UserEntry | None:
+        """그 로그인 계정에 연결된 사용자."""
+        return next((u for u in self.users if u.account_id == account_id), None)
 
     def name_owner(self, name: str) -> str | None:
         """이 이름을 username 이나 별칭으로 쓰는 사용자 (대소문자 무시)."""

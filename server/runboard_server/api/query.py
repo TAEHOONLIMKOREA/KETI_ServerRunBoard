@@ -1,6 +1,7 @@
 """조회 API (/api/v1). 전부 읽기 전용이다. 이력 조회만 DB 를 읽고 나머지는 엔진의 메모리 상태를 읽는다.
 
 조회는 이용자(user) 이상만 본다 (router 전체에 require_user). healthz 만 로그인 없이 보도록 따로 뺀다.
+응답에는 그 계정이 볼 수 있는 노드(current_scope)의 것만 담는다. 보지 못하는 노드·GPU·작업은 없는 것과 같은 404 다.
 """
 
 from __future__ import annotations
@@ -8,7 +9,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from runboard_server import __version__
-from runboard_server.api.accounts import require_user
+from runboard_server.api.accounts import UserScope, require_user
 from runboard_server.core.engine import Engine
 from runboard_server.core.history import RAW_MAX_S, Range, Step
 from runboard_server.views import (
@@ -42,27 +43,29 @@ def _history(request: Request) -> Engine:
 
 
 @router.get("/overview", response_model=OverviewOut)
-def overview(request: Request) -> OverviewOut:
-    return request.app.state.engine.overview()
+def overview(request: Request, scope: UserScope) -> OverviewOut:
+    return request.app.state.engine.overview(scope=scope)
 
 
 @router.get("/nodes", response_model=list[NodeOut])
-def nodes(request: Request) -> list[NodeOut]:
-    return request.app.state.engine.overview().nodes
+def nodes(request: Request, scope: UserScope) -> list[NodeOut]:
+    return request.app.state.engine.overview(scope=scope).nodes
 
 
 @router.get("/nodes/{name}", response_model=NodeOut)
-def node(name: str, request: Request) -> NodeOut:
-    out = request.app.state.engine.node_view(name)
+def node(name: str, request: Request, scope: UserScope) -> NodeOut:
+    out = request.app.state.engine.node_view(name, scope=scope)
     if out is None:
         raise _not_found("노드가", name)
     return out
 
 
 @router.get("/nodes/{key}/history", response_model=NodeHistoryOut)
-def node_history(key: str, request: Request, range: Range = "24h") -> NodeHistoryOut:
+def node_history(
+    key: str, request: Request, scope: UserScope, range: Range = "24h"
+) -> NodeHistoryOut:
     """노드 상세 이력 차트용. 24h 는 5분 288점, 7d 는 1시간 168점. GPU 별로 빈 칸 없는 고정 격자다."""
-    out = _history(request).node_history(key, range)
+    out = _history(request).node_history(key, range, scope=scope)
     if out is None:
         raise _not_found("노드가", key)
     return out
@@ -72,6 +75,7 @@ def node_history(key: str, request: Request, range: Range = "24h") -> NodeHistor
 def gpu_history(
     uuid: str,
     request: Request,
+    scope: UserScope,
     start: float | None = Query(
         default=None,
         alias="from",
@@ -101,7 +105,7 @@ def gpu_history(
             status_code=422,
             detail="raw 는 24시간 이내만 조회한다. 더 긴 구간은 step=5m 이나 1h 로 본다",
         )
-    out = engine.gpu_history(uuid, start, end, step)
+    out = engine.gpu_history(uuid, start, end, step, scope=scope)
     if out is None:
         raise _not_found("GPU 가", uuid)
     return out
@@ -110,6 +114,7 @@ def gpu_history(
 @router.get("/workloads", response_model=WorkloadsOut)
 def workloads(
     request: Request,
+    scope: UserScope,
     owner: str | None = Query(default=None, description="username 또는 _unknown"),
     node: str | None = None,
     type: str | None = None,
@@ -117,26 +122,26 @@ def workloads(
     status: str | None = None,
 ) -> WorkloadsOut:
     return request.app.state.engine.workloads_view(
-        owner=owner, node=node, type_=type, project=project, status=status
+        owner=owner, node=node, type_=type, project=project, status=status, scope=scope
     )
 
 
 @router.get("/workloads/{workload_id}", response_model=WorkloadOut)
-def workload(workload_id: str, request: Request) -> WorkloadOut:
-    out = request.app.state.engine.workload_view(workload_id)
+def workload(workload_id: str, request: Request, scope: UserScope) -> WorkloadOut:
+    out = request.app.state.engine.workload_view(workload_id, scope=scope)
     if out is None:
         raise _not_found("작업이", workload_id)
     return out
 
 
 @router.get("/users", response_model=UsersOut)
-def users(request: Request) -> UsersOut:
-    return request.app.state.engine.users_view()
+def users(request: Request, scope: UserScope) -> UsersOut:
+    return request.app.state.engine.users_view(scope=scope)
 
 
 @router.get("/users/{username}", response_model=UserDetailOut)
-def user(username: str, request: Request) -> UserDetailOut:
-    out = request.app.state.engine.user_view(username)
+def user(username: str, request: Request, scope: UserScope) -> UserDetailOut:
+    out = request.app.state.engine.user_view(username, scope=scope)
     if out is None:
         raise _not_found("사용자가", username)
     return out

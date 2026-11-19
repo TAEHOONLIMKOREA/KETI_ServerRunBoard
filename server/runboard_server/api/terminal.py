@@ -2,8 +2,9 @@
 /api/v1/terminal/{kind}/{key}/ws 는 브라우저와 노드의 SSH 셸(PTY)을 잇는다.
 
 WebSocket 은 브라우저가 헤더를 못 붙이므로 바로 받고, 첫 메시지(connect)의 세션 토큰으로 로그인을 본다. 검사 순서:
-다른 사이트(Origin) → 설정·브라우저 주소 → 첫 메시지 자리(hub) → 토큰 → 계정(이용자 이상) → 노드 → 열 수
-있는가(target.resolve) → 제한(hub) → SSH. 앞의 둘은 로그인 전이라 누구나 닿으므로 첫 메시지를 기다리기 전에 본다.
+다른 사이트(Origin) → 설정·브라우저 주소 → 첫 메시지 자리(hub) → 토큰 → 계정(이용자 이상) → 노드(볼 수 있는
+노드만, access.py) → 열 수 있는가(target.resolve. 사용 수준 포함) → 제한(hub) → SSH. 앞의 둘은 로그인 전이라 누구나
+닿으므로 첫 메시지를 기다리기 전에 본다. 열린 터미널은 30초마다와 권한이 바뀔 때 세션과 권한을 다시 본다.
 실패는 모두 {"type":"error"} 를 보내고 닫는다. HTTPException 은 쓰지 않는다 (핸드셰이크 거절은 브라우저가 까닭을 못
 읽는다). 닫는 코드는 4400 잘못된 메시지, 4401 세션, 4403 허용 안 됨·제한·호스트 키, 4404 노드, 1011 SSH 실패,
 1000 정상 종료다.
@@ -32,12 +33,13 @@ from dataclasses import dataclass
 
 import asyncssh
 from asyncssh.saslprep import SASLPrepError
-from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
+from fastapi import APIRouter, HTTPException, Request, WebSocket
 from starlette.concurrency import run_in_threadpool
 from starlette.websockets import WebSocketDisconnect
 
+from runboard_server.access import EVERYTHING, Scope
 from runboard_server.accounts import token_hash
-from runboard_server.api.accounts import require_user
+from runboard_server.api.accounts import UserScope
 from runboard_server.terminal import ssh
 from runboard_server.terminal.hub import LIMIT_MSG, OpenTerminal, TerminalHub
 from runboard_server.terminal.target import (
@@ -70,6 +72,7 @@ NO_DB = "DB 없이 실행 중이라 로그인할 수 없다"
 LOGIN_NEEDED = "로그인이 필요하다"
 PENDING = "승인 대기 중인 계정이다"
 LOGIN_ENDED = "로그인이 끝났다"
+ACCESS_ENDED = "이 서버의 터미널 권한이 없어졌다"
 SERVER_ERROR = "서버 오류로 열 수 없다"
 KEY_MISMATCH = "호스트 키가 등록된 키와 다르다. 관리자가 키를 다시 등록해야 한다"
 BAD_CHARS = "SSH 계정에 쓸 수 없는 글자가 있다"
@@ -153,10 +156,20 @@ def _node_address(app, kind: str, key: str) -> tuple[str, str | None] | None:
     return None if engine is None else engine.node_address(key)
 
 
+def _scope(app, account) -> Scope:
+    access = getattr(app.state, "access", None)
+    return access.scope(account) if access is not None else EVERYTHING
+
+
 def _lookup(
-    app, kind: str, key: str, client_host: str | None
+    app, kind: str, key: str, client_host: str | None, scope: Scope
 ) -> tuple[TerminalTarget, SshTarget | None] | None:
-    """(접속 대상, ssh_targets 행). 엔진 락과 DB 를 쓰므로 스레드풀에서 부른다. 모르는 노드면 None."""
+    """(접속 대상, ssh_targets 행). 엔진 락과 DB 를 쓰므로 스레드풀에서 부른다.
+
+    모르는 노드와 scope 가 보지 못하는 노드는 None 이다. 보기(view) 수준이면 열 수 없다는 까닭(NO_ACCESS)이 붙는다.
+    """
+    if not scope.sees(kind, key):
+        return None
     node = _node_address(app, kind, key)
     if node is None:
         return None
@@ -170,14 +183,16 @@ def _lookup(
         reported_ip=node[1],
         ssh=row,
         client_host=client_host,
+        allowed=scope.uses(kind, key),
     )
     return target, row
 
 
-@router.get("/{kind}/{key}", response_model=TerminalTarget, dependencies=[Depends(require_user)])
-def terminal_target(kind: str, key: str, request: Request) -> TerminalTarget:
-    """터미널 창이 먼저 읽는다. 열 수 없으면 available false 와 그 까닭(reason)."""
-    found = _lookup(request.app, kind, key, request.client.host if request.client else None)
+@router.get("/{kind}/{key}", response_model=TerminalTarget)
+def terminal_target(kind: str, key: str, request: Request, scope: UserScope) -> TerminalTarget:
+    """터미널 창이 먼저 읽는다. 열 수 없으면 available false 와 그 까닭(reason). 보지 못하는 노드는 404."""
+    client = request.client.host if request.client else None
+    found = _lookup(request.app, kind, key, client, scope)
     if found is None:
         raise HTTPException(status_code=404, detail=f"노드가 없다: {key}")
     return found[0]
@@ -280,7 +295,7 @@ async def _open(ws: WebSocket, kind: str, key: str, connect: _Connect) -> None:
         await _fail(ws, 4403, PENDING)
         return
     try:
-        found = await run_in_threadpool(_lookup, app, kind, key, client)
+        found = await run_in_threadpool(_lookup, app, kind, key, client, _scope(app, account))
     except Exception:
         log.exception("터미널 접속 대상 조회 실패")
         await _fail(ws, 1011, SERVER_ERROR)
@@ -433,7 +448,8 @@ async def _relay(
 
     session = ended(watch)
     if session is not None:
-        return session, {"type": "error", "message": LOGIN_ENDED}
+        code, message = session
+        return code, {"type": "error", "message": message}
     browser = ended(typing)
     if browser == "bad":
         return 4400, {"type": "error", "message": BAD_MESSAGE}
@@ -486,12 +502,13 @@ async def _pump_input(ws: WebSocket, process) -> str:
             return "lost"
 
 
-async def _watch(ws: WebSocket, terminal: OpenTerminal, token: str) -> int:
-    """세션이 끝나면 닫는 코드(4401, 대기자로 바뀌었으면 4403)를 돌려준다.
+async def _watch(ws: WebSocket, terminal: OpenTerminal, token: str) -> tuple[int, str]:
+    """세션이 끝나거나 권한이 없어지면 (닫는 코드, 까닭)을 돌려준다: 세션이 없으면 4401, 대기자로 바뀌었으면 4403,
+    이 노드에 사용(use) 수준이 아니게 됐으면 4403 ACCESS_ENDED.
 
-    hub.recheck_s(30초)마다, 그리고 종료 알림(hub.revoked)이 오면 바로 계정 서비스로 세션을 다시 본다 (스레드풀,
-    5초 캐시). 알림과 겹친 조회가 옛 값을 캐시에 넣었을 수 있어 알림 뒤에는 캐시가 지난 뒤 한 번 더 본다.
-    DB 오류는 닫지 않고 다음에 다시 본다.
+    hub.recheck_s(30초)마다, 그리고 종료 알림(hub.revoked)·권한 변경 알림(hub.access_changed)이 오면 바로 계정
+    서비스로 세션을 다시 보고(스레드풀, 5초 캐시) 권한 사본으로 수준을 본다. 알림과 겹친 조회가 옛 값을 캐시에 넣었을
+    수 있어 알림 뒤에는 캐시가 지난 뒤 한 번 더 본다. DB 오류는 닫지 않고 다음에 다시 본다.
     """
     hub: TerminalHub = ws.app.state.terminals
     accounts = ws.app.state.accounts
@@ -504,7 +521,7 @@ async def _watch(ws: WebSocket, terminal: OpenTerminal, token: str) -> int:
             woke = False
         terminal.wake.clear()
         if terminal.gone:
-            return 4401
+            return 4401, LOGIN_ENDED
         try:
             account = await run_in_threadpool(accounts.lookup, token)
         except Exception:
@@ -512,7 +529,9 @@ async def _watch(ws: WebSocket, terminal: OpenTerminal, token: str) -> int:
             followup = False
             continue
         if account is None:
-            return 4401
+            return 4401, LOGIN_ENDED
         if account.role == "pending":
-            return 4403
+            return 4403, LOGIN_ENDED
+        if not _scope(ws.app, account).uses(terminal.kind, terminal.key):
+            return 4403, ACCESS_ENDED
         followup = woke

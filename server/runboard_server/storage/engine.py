@@ -4,6 +4,7 @@ ingest: 검증된 보고 → 시계 오차 검사 → 최신 상태 갱신 (처�
 tick  : 연결 판정 (바뀌면 DB 에) → 시간이 지나 닫힌 5분 버킷 저장
 flush : 서버를 끌 때 열린 5분 버킷 저장
 관리  : 노드 이름 변경·삭제 (관리 API)
+범위  : 조회는 요청의 범위(access.Scope)를 받아 그 계정이 볼 수 있는 노드만 담는다. None 은 전부다
 이력  : 용량 행·노드 속도의 5분 버킷 (storage_capacity_samples·storage_io_samples)
 
 락은 GPU 엔진의 것을 같이 쓴다 (create_app). 화면 이름은 두 종류 모두에서 겹치면 안 되므로 처음 붙일 때와 바꿀
@@ -22,6 +23,7 @@ from collections.abc import Callable
 
 from runboard_common.schemas import ReportError
 from runboard_common.storage import StorageReport
+from runboard_server.access import Scope
 from runboard_server.config import ServerConfig
 from runboard_server.core.detector import conn_status
 from runboard_server.core.history import BUCKET_S, RANGES, Range, bucket_start, closed_until
@@ -57,6 +59,11 @@ from runboard_server.views import NodeBrief, NoticeOut
 log = logging.getLogger(__name__)
 
 ERROR_TEXT_MAX = 200  # ReportError 글자 상한. 스키마에 길이 제한이 없어 받을 때 자른다
+
+
+def _sees(scope: Scope | None, key: str) -> bool:
+    """scope 가 None 이면(내부 호출) 모든 노드를 본다."""
+    return scope is None or scope.sees("storage", key)
 
 
 def _clip_errors(report: StorageReport) -> StorageReport:
@@ -289,6 +296,11 @@ class StorageEngine:
         with self.lock:
             return key in self.nodes
 
+    def node_keys(self) -> list[str]:
+        """모든 스토리지 노드의 식별자. 미배정 노드 수를 셀 때 쓴다."""
+        with self.lock:
+            return list(self.nodes)
+
     def node_brief(self, key: str, now: float | None = None) -> NodeBrief | None:
         """관리용 목록 한 줄 (ssh_* 는 비어 있다. 관리 API 가 DB 에서 채운다)."""
         with self.lock:
@@ -305,10 +317,13 @@ class StorageEngine:
 
     # ------------------------------------------------------------------ 읽기 경로
 
-    def overview(self, now: float | None = None) -> StorageOverviewOut:
+    def overview(self, now: float | None = None, scope: Scope | None = None) -> StorageOverviewOut:
+        """스토리지 대시보드. 요약의 수와 합계도 scope 가 보는 노드만 센다."""
         with self.lock:
             now = self.clock() if now is None else now
-            nodes = [self._node_out(n, now) for n in self._nodes_in_order()]
+            nodes = [
+                self._node_out(n, now, scope) for n in self._nodes_in_order() if _sees(scope, n.key)
+            ]
             summary = StorageSummary(
                 nodes=len(nodes),
                 nodes_offline=sum(1 for n in nodes if n.conn_status == "offline"),
@@ -322,12 +337,15 @@ class StorageEngine:
                 generated_ts=now, summary=summary, nodes=nodes, notices=self.shown_notices(now)
             )
 
-    def node_view(self, key: str, now: float | None = None) -> StorageNodeOut | None:
+    def node_view(
+        self, key: str, now: float | None = None, scope: Scope | None = None
+    ) -> StorageNodeOut | None:
+        """모르는 노드와 scope 가 보지 못하는 노드는 똑같이 None 이다."""
         with self.lock:
             node = self.nodes.get(key)
-            if node is None:
+            if node is None or not _sees(scope, key):
                 return None
-            return self._node_out(node, self.clock() if now is None else now)
+            return self._node_out(node, self.clock() if now is None else now, scope)
 
     def node_list(self, now: float | None = None) -> list[NodeBrief]:
         """관리용 노드 목록 (kind storage). 스토리지 대시보드와 같은 순서다."""
@@ -336,16 +354,16 @@ class StorageEngine:
             return [self._brief(n, now) for n in self._nodes_in_order()]
 
     def history(
-        self, key: str, range_: Range, now: float | None = None
+        self, key: str, range_: Range, now: float | None = None, scope: Scope | None = None
     ) -> StorageHistoryOut | None:
         """노드의 용량 행·속도 이력. 24h 는 5분 288점, 7d 는 1시간 168점이고 닫힌 마지막 구간에서 끝난다.
 
         닫힌 버킷은 다음 버킷의 보고나 tick(10초 주기)이 쓰므로 그 사이에는 마지막 칸이 비어 있을 수 있다.
-        모르는 노드거나 DB 가 없으면 None. 노드 정보만 락 안에서 읽고 DB 는 락 밖에서 읽는다.
+        모르는 노드, scope 가 보지 못하는 노드, DB 가 없으면 None. 노드 정보만 락 안에서 읽고 DB 는 락 밖에서 읽는다.
         """
         with self.lock:
             node = self.nodes.get(key)
-            if node is None or self.repo is None:
+            if node is None or self.repo is None or not _sees(scope, key):
                 return None
             display_name = node.display_name or key
             now = self.clock() if now is None else now
@@ -389,7 +407,9 @@ class StorageEngine:
             age_s=max(0.0, now - node.received_ts),
         )
 
-    def _node_out(self, node: StorageNodeState, now: float) -> StorageNodeOut:
+    def _node_out(
+        self, node: StorageNodeState, now: float, scope: Scope | None = None
+    ) -> StorageNodeOut:
         r = node.report
         info = r.node
         st = self.st
@@ -468,4 +488,5 @@ class StorageEngine:
             arrays=arrays,
             nets=list(r.nets),
             dirs=list(r.dirs),
+            access="use" if scope is None else (scope.level("storage", node.key) or "view"),
         )

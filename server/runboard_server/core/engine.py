@@ -3,6 +3,7 @@
 ingest: 검증된 보고 → 시계 오차 검사 → 최신 상태 갱신 → 유형·소유자 판정 → 세션·작업 전이 → 영속화
 tick  : 연결 판정 → offline 노드의 세션을 unknown 으로 → 24시간 초과 정리 → 영속화 → 5분 집계·보존 정리
 관리  : 등록 정보 교체(set_registry), 공지 교체(set_notices), 노드 이름 변경·삭제
+범위  : 조회는 요청의 범위(access.Scope)를 받아 그 계정이 볼 수 있는 노드만 담는다. None 은 전부다 (내부 호출)
 이력  : 노드·GPU 이력 조회 (5분 집계 gpu_samples_5m, 원본 gpu_samples)
 공지  : 메모리 사본만 읽는다. overview 는 1초마다 불리므로 DB 를 읽지 않고 그때의 시각으로 기한을 거른다
 
@@ -24,6 +25,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 
 from runboard_common.schemas import NodeReport
+from runboard_server.access import Scope
 from runboard_server.config import ServerConfig
 from runboard_server.core.detector import (
     activity,
@@ -83,6 +85,11 @@ PURGE_INTERVAL_S = 3600.0
 
 def _history_point(point: Point) -> HistoryPoint:
     return HistoryPoint.model_validate(point, from_attributes=True)
+
+
+def _sees(scope: Scope | None, key: str) -> bool:
+    """scope 가 None 이면(명령줄·내부 호출) 모든 노드를 본다."""
+    return scope is None or scope.sees("gpu", key)
 
 
 class Engine:
@@ -178,11 +185,15 @@ class Engine:
             if gpu.processes:
                 gpu.processes = [p for p in gpu.processes if not self.resolver.ignored(p)]
 
-    def set_registry(self, registry: Registry) -> None:
-        """관리 API 가 DB 에 쓴 뒤 다시 읽어 넘긴다. 열린 작업은 다음 보고 때 유형·소유자를 다시 판정한다."""
+    def set_registry(self, registry: Registry, reclassify: bool = True) -> None:
+        """관리 API 가 DB 에 쓴 뒤 다시 읽어 넘긴다. 열린 작업은 다음 보고 때 유형·소유자를 다시 판정한다.
+
+        사용자의 로그인 계정 연결(account_id)만 바뀌었으면 판정과 무관하므로 reclassify=False 로 넘긴다.
+        """
         with self.lock:
             self._apply_registry(registry)
-            self.tracker.mark_reclassify()
+            if reclassify:
+                self.tracker.mark_reclassify()
 
     def set_notices(self, notices: Iterable[NoticeEntry]) -> None:
         """시작할 때와 관리 API 가 DB 에 쓴 뒤 전부 다시 읽어 넘긴다. 판정과 무관해 재판정하지 않는다."""
@@ -360,10 +371,13 @@ class Engine:
 
     # ------------------------------------------------------------------ 읽기 경로
 
-    def overview(self, now: float | None = None) -> OverviewOut:
+    def overview(self, now: float | None = None, scope: Scope | None = None) -> OverviewOut:
+        """대시보드. 요약의 수도 scope 가 보는 노드만 센다."""
         with self.lock:
             now = self.clock() if now is None else now
-            nodes = [self._node_out(n, now) for n in self._nodes_in_order()]
+            nodes = [
+                self._node_out(n, now, scope) for n in self._nodes_in_order() if _sees(scope, n.key)
+            ]
             summary = Summary(
                 nodes=len(nodes),
                 nodes_offline=sum(1 for n in nodes if n.conn_status == "offline"),
@@ -372,7 +386,7 @@ class Engine:
                 gpus_unknown_owner=sum(
                     1 for n in nodes for g in n.gpus if any(w.owner is None for w in g.workloads)
                 ),
-                workloads=len(self.tracker.open_workloads()),
+                workloads=sum(1 for w in self.tracker.open_workloads() if _sees(scope, w.node)),
             )
             return OverviewOut(
                 generated_ts=now, summary=summary, nodes=nodes, notices=self.shown_notices(now)
@@ -387,12 +401,15 @@ class Engine:
                 if n.shown(now)
             ]
 
-    def node_view(self, name: str, now: float | None = None) -> NodeOut | None:
+    def node_view(
+        self, name: str, now: float | None = None, scope: Scope | None = None
+    ) -> NodeOut | None:
+        """모르는 노드와 scope 가 보지 못하는 노드는 똑같이 None 이다 (있다는 것도 알리지 않는다)."""
         with self.lock:
             node = self.state.nodes.get(name)
-            if node is None:
+            if node is None or not _sees(scope, name):
                 return None
-            return self._node_out(node, self.clock() if now is None else now)
+            return self._node_out(node, self.clock() if now is None else now, scope)
 
     def node_list(self, now: float | None = None) -> list[NodeBrief]:
         """관리용 노드 목록 (kind gpu). 대시보드와 같은 순서이고 GPU 는 수만 센다."""
@@ -414,6 +431,11 @@ class Engine:
     def has_node(self, key: str) -> bool:
         with self.lock:
             return key in self.state.nodes
+
+    def node_keys(self) -> list[str]:
+        """모든 GPU 노드의 식별자. 미배정 노드 수를 셀 때 쓴다."""
+        with self.lock:
+            return list(self.state.nodes)
 
     def node_brief(self, key: str, now: float | None = None) -> NodeBrief | None:
         """관리용 목록 한 줄 (ssh_* 는 비어 있다. 관리 API 가 DB 에서 채운다)."""
@@ -438,11 +460,14 @@ class Engine:
         type_: str | None = None,
         project: str | None = None,
         status: str | None = None,
+        scope: Scope | None = None,
     ) -> WorkloadsOut:
         with self.lock:
             now = self.clock() if now is None else now
             out = []
             for w in self.tracker.open_workloads():
+                if not _sees(scope, w.node):
+                    continue
                 if owner == UNKNOWN_USER:
                     if w.owner is not None:
                         continue
@@ -460,37 +485,49 @@ class Engine:
             out.sort(key=lambda w: (w.node, w.started_ts))
             return WorkloadsOut(generated_ts=now, workloads=out)
 
-    def workload_view(self, workload_id: str, now: float | None = None) -> WorkloadOut | None:
+    def workload_view(
+        self, workload_id: str, now: float | None = None, scope: Scope | None = None
+    ) -> WorkloadOut | None:
+        """scope 가 보지 못하는 노드의 작업은 없는 작업과 같다."""
         with self.lock:
             w = self.tracker.workloads.get(workload_id)
-            if w is None:
+            if w is None or not _sees(scope, w.node):
                 return None
             return self._workload_out(w, self.clock() if now is None else now)
 
-    def users_view(self, now: float | None = None) -> UsersOut:
+    def users_view(self, now: float | None = None, scope: Scope | None = None) -> UsersOut:
+        """등록 사용자는 모두 나온다. 작업·GPU·메모리·노드 수는 scope 가 보는 노드의 것만 센다."""
         with self.lock:
             now = self.clock() if now is None else now
-            users = self._user_rows()
+            users = self._user_rows(scope)
             return UsersOut(generated_ts=now, users=users)
 
-    def user_view(self, username: str, now: float | None = None) -> UserDetailOut | None:
+    def user_view(
+        self, username: str, now: float | None = None, scope: Scope | None = None
+    ) -> UserDetailOut | None:
         with self.lock:
             now = self.clock() if now is None else now
             key = None if username == UNKNOWN_USER else username
-            row = next((u for u in self._user_rows() if u.username == key), None)
+            row = next((u for u in self._user_rows(scope) if u.username == key), None)
             if row is None:
                 return None
-            workloads = self.workloads_view(now, owner=username).workloads
+            workloads = self.workloads_view(now, owner=username, scope=scope).workloads
             return UserDetailOut(generated_ts=now, user=row, workloads=workloads)
 
     # ------------------------------------------------------------------ 이력 조회
 
-    def gpu_history(self, uuid: str, start: float, end: float, step: Step) -> GpuHistoryOut | None:
-        """GPU 하나의 [start, end) 이력. 데이터가 있는 점만 돌려준다. gpus 표에 없는 GPU 면 None.
+    def gpu_history(
+        self, uuid: str, start: float, end: float, step: Step, scope: Scope | None = None
+    ) -> GpuHistoryOut | None:
+        """GPU 하나의 [start, end) 이력. 데이터가 있는 점만 돌려준다. gpus 표에 없는 GPU 와 scope 가 보지 못하는
+        노드의 GPU 는 None.
 
         raw 는 원본 샘플, 5m·1h 는 그 구간에 걸친 버킷이다. DB 만 읽으므로 락을 잡지 않는다.
         """
-        if self.repo is None or not self.repo.has_gpu(uuid):
+        if self.repo is None:
+            return None
+        node = self.repo.gpu_node(uuid)
+        if node is None or not _sees(scope, node):
             return None
         if step == "raw":
             points = [raw_point(s) for s in self.repo.samples(uuid, start, end)]
@@ -502,18 +539,18 @@ class Engine:
         return GpuHistoryOut(gpu_uuid=uuid, step=step, points=[_history_point(p) for p in points])
 
     def node_history(
-        self, key: str, range_: Range, now: float | None = None
+        self, key: str, range_: Range, now: float | None = None, scope: Scope | None = None
     ) -> NodeHistoryOut | None:
         """노드의 GPU 별 이력. 24h 는 5분 288점, 7d 는 1시간 168점이고 집계까지 끝난 마지막 구간에서 끝난다.
 
         닫힌 버킷은 다음 tick 이 집계하므로 그 사이(최대 10초)에는 한 칸 앞에서 끝난다. 1시간은 5분 버킷
         12개가 다 집계돼야 넣는다. 데이터가 없는 칸도 값이 null 인 점으로 채운다. GPU 는 gpus 표에서
         읽으므로 지금 보고에서 빠진 GPU 도 나온다. 모르는 노드면 None. 노드 정보만 락 안에서 읽고
-        DB 는 락 밖에서 읽는다.
+        DB 는 락 밖에서 읽는다. scope 가 보지 못하는 노드도 None 이다.
         """
         with self.lock:
             node = self.state.nodes.get(key)
-            if node is None or self.repo is None:
+            if node is None or self.repo is None or not _sees(scope, key):
                 return None
             display_name = node.display_name or key
             now = self.clock() if now is None else now
@@ -568,7 +605,7 @@ class Engine:
             age_s=max(0.0, now - n.received_ts),
         )
 
-    def _node_out(self, node: NodeState, now: float) -> NodeOut:
+    def _node_out(self, node: NodeState, now: float, scope: Scope | None = None) -> NodeOut:
         conn = conn_status(node.received_ts, now, self.th, node.info.report_interval_s or 0.0)
         gpus = [
             self._gpu_out(node, g, conn, now)
@@ -598,6 +635,7 @@ class Engine:
             gpu_count=len(gpus),
             free_gpu_count=sum(1 for g in gpus if g.occupancy == "free"),
             gpus=gpus,
+            access="use" if scope is None else (scope.level("gpu", node.key) or "view"),
         )
 
     def _gpu_sessions(self, node: str, gpu_uuid: str) -> list[Session]:
@@ -760,7 +798,7 @@ class Engine:
         node = self.state.nodes.get(key)
         return (node.display_name or key) if node else key
 
-    def _user_rows(self) -> list[UserOut]:
+    def _user_rows(self, scope: Scope | None = None) -> list[UserOut]:
         groups: dict[str | None, dict] = {}
 
         def bucket(key: str | None) -> dict:
@@ -769,6 +807,8 @@ class Engine:
             )
 
         for w in self.tracker.open_workloads():
+            if not _sees(scope, w.node):
+                continue
             sessions = self.tracker.sessions_of_workload(w.id)
             g = bucket(w.owner)
             g["workloads"] += 1

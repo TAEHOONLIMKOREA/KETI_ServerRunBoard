@@ -14,6 +14,8 @@ GPU 엔진과 락·시계를 같이 쓰고, 복원과 tick 은 GPU 다음에 따
 사용자·공용 서비스는 DB 에서 읽고 /admin 화면(관리 API)에서 고친다.
 노드 터미널(api/terminal.py)은 열린 터미널 목록(app.state.terminals)을 두고, 로그아웃·역할 변경 등 계정 서비스의
 세션 종료 알림을 받아 그 계정의 터미널을 바로 닫는다.
+서버별 권한(그룹)의 사본은 app.state.access 다. 처음 뜰 때 '전체' 그룹이 없으면 만든다 (그룹이 하나도 없던 DB 면 그때
+있던 노드를 모두 넣어 올린 직후의 화면이 전과 같다).
 web_dist 가 설정돼 있으면 빌드된 프론트를 / 에서 정적 서빙한다.
 """
 
@@ -33,6 +35,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from runboard_server import __version__, cli
+from runboard_server.access import BUILTIN_NAME, AccessControl
 from runboard_server.accounts import AccountError, AccountService
 from runboard_server.api import accounts as accounts_api
 from runboard_server.api import admin, ingest, query
@@ -101,6 +104,16 @@ def create_app(
     terminals = TerminalHub(cfg.terminal, clock=lambda: engine.clock())
     if accounts is not None:
         accounts.add_revoke_listener(terminals.revoked)
+    access = AccessControl()
+    if repo is not None:
+        seeded = repo.ensure_builtin_group(engine.clock())
+        if seeded is not None:
+            log.info(
+                "서버 권한: '%s' 그룹을 만들었다 (GPU 노드 %d개, 스토리지 노드 %d개를 사용 수준으로 넣었다)",
+                BUILTIN_NAME,
+                *seeded,
+            )
+        access.set_groups(repo.load_groups())
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -132,6 +145,7 @@ def create_app(
     app.state.repo = repo
     app.state.accounts = accounts
     app.state.terminals = terminals
+    app.state.access = access
     app.include_router(ingest.router)
     app.include_router(query.health_router)
     app.include_router(accounts_api.auth_router)

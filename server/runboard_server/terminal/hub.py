@@ -176,3 +176,14 @@ class TerminalHub:
         for terminal in hits:
             with contextlib.suppress(RuntimeError):  # 루프가 이미 닫혔다 (서버 종료 중)
                 terminal.loop.call_soon_threadsafe(terminal.notify, hashed is not None)
+
+    def access_changed(self) -> None:
+        """서버 권한(그룹·구성원·그룹의 서버)이 바뀌었다. 열린 터미널이 모두 세션과 권한을 바로 다시 본다.
+
+        관리 API 가 권한 사본을 바꾼 뒤 부른다 (스레드풀에서).
+        """
+        with self._lock:
+            hits = list(self._open)
+        for terminal in hits:
+            with contextlib.suppress(RuntimeError):
+                terminal.loop.call_soon_threadsafe(terminal.notify, False)
