@@ -1,8 +1,11 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
-  Account,
   AccountPatch,
+  AdminAccount,
   AdminUser,
+  Group,
+  GroupFields,
+  GroupNode,
   HistoryRange,
   LoginOut,
   Me,
@@ -95,6 +98,10 @@ const FIELD_LABEL: Record<string, string> = {
   current_password: "현재 비밀번호",
   new_password: "새 비밀번호",
   role: "역할",
+  note: "메모",
+  group_ids: "그룹",
+  account_ids: "구성원",
+  nodes: "서버",
 };
 
 interface Issue {
@@ -339,9 +346,14 @@ export function useAdminNodes() {
 export function useAccounts() {
   return useQuery({
     queryKey: ["admin", "accounts"],
-    queryFn: () => getJson<Account[]>("/api/v1/admin/accounts"),
+    queryFn: () => getJson<AdminAccount[]>("/api/v1/admin/accounts"),
     refetchInterval: 60_000,
   });
+}
+
+/** 그룹 ('전체' 가 먼저, 그다음 이름 순). 관리 화면에서만 바뀐다. */
+export function useGroups() {
+  return useQuery({ queryKey: ["admin", "groups"], queryFn: () => getJson<Group[]>("/api/v1/admin/groups") });
 }
 
 /** 에이전트 등록 토큰. 메뉴얼의 설치 명령에 채운다 (관리자만 받는다). */
@@ -379,10 +391,20 @@ export const admin = {
     send<NodeBrief>("POST", `${ADMIN}/nodes/${enc(key)}/ssh-key?kind=${kind}`),
   unpinHostKey: (kind: NodeKind, key: string) =>
     send<void>("DELETE", `${ADMIN}/nodes/${enc(key)}/ssh-key?kind=${kind}`),
-  patchAccount: (id: number, fields: AccountPatch) => send<Account>("PATCH", `${ADMIN}/accounts/${id}`, fields),
+  patchAccount: (id: number, fields: AccountPatch) => send<AdminAccount>("PATCH", `${ADMIN}/accounts/${id}`, fields),
   resetPassword: (id: number, newPassword: string) =>
     send<void>("PUT", `${ADMIN}/accounts/${id}/password`, { new_password: newPassword }),
   deleteAccount: (id: number) => send<void>("DELETE", `${ADMIN}/accounts/${id}`),
+  // 사용자(Linux 계정) ↔ 로그인 계정. null 이면 끊는다
+  linkUserAccount: (username: string, accountId: number | null) =>
+    send<AdminUser>("PUT", `${ADMIN}/users/${enc(username)}/account`, { account_id: accountId }),
+  // 서버별 권한
+  createGroup: (fields: GroupFields) => send<Group>("POST", `${ADMIN}/groups`, fields),
+  updateGroup: (id: number, fields: GroupFields) => send<Group>("PUT", `${ADMIN}/groups/${id}`, fields),
+  deleteGroup: (id: number) => send<void>("DELETE", `${ADMIN}/groups/${id}`),
+  setGroupMembers: (id: number, accountIds: number[]) =>
+    send<Group>("PUT", `${ADMIN}/groups/${id}/members`, { account_ids: accountIds }),
+  setGroupNodes: (id: number, nodes: GroupNode[]) => send<Group>("PUT", `${ADMIN}/groups/${id}/nodes`, { nodes }),
 };
 
 /** 관리 쓰기. 성공하면 대시보드까지 모든 조회를 다시 읽는다 (이름·색·소유자가 바뀐다). */

@@ -33,13 +33,19 @@ export function dropOtherQueries(queryClient: QueryClient): void {
   queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== ME_KEY[0] });
 }
 
-/** 로그인·가입 성공: 토큰을 저장하고 계정을 넣은 뒤(관리자의 대기 수는 다시 읽어 채운다) next 로 간다. */
+/** 로그인·가입 성공: 토큰을 저장하고 계정을 넣은 뒤(관리자의 대기·미배정 수, 그룹, 연결된 사용자는 다시 읽어 채운다) next 로 간다. */
 export function useStartSession(): (out: LoginOut, next: string) => void {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   return (out, next) => {
     storeSessionToken(out.token);
-    queryClient.setQueryData<Me | null>(ME_KEY, { ...out.account, pending_count: null });
+    queryClient.setQueryData<Me | null>(ME_KEY, {
+      ...out.account,
+      pending_count: null,
+      unassigned_count: null,
+      groups: [],
+      linked_user: null,
+    });
     void queryClient.invalidateQueries({ queryKey: ME_KEY });
     navigate(next, { replace: true });
     dropOtherQueries(queryClient);

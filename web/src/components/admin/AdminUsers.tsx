@@ -1,6 +1,6 @@
 import { type FormEvent, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { admin, useAdminAction, useAdminUsers, useServices } from "../../api";
+import { admin, useAccounts, useAdminAction, useAdminUsers, useServices } from "../../api";
 import { MAX_SLOTS, userPaint } from "../../colors";
 import type { AdminUser } from "../../types";
 import { ErrorBox, Loading } from "../Status";
@@ -19,10 +19,14 @@ function toForm(u: AdminUser): typeof EMPTY {
   };
 }
 
-/** 등록 사용자. 목록 순서가 대시보드 색 순서다 (앞 8명이 고유색). */
+/**
+ * 등록 사용자. 목록 순서가 대시보드 색 순서다 (앞 8명이 고유색).
+ * 로그인 계정 칸은 그 사람의 RunBoard 계정을 잇는다 (계정 하나에 사용자 하나). 소유자 판정과는 상관없고 GPU 예약이 쓴다.
+ */
 export function AdminUsers() {
   const { data: users, error, isLoading } = useAdminUsers();
   const { data: services } = useServices();
+  const { data: accounts } = useAccounts();
   const [form, setForm] = useState(EMPTY);
   const [editing, setEditing] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -39,6 +43,9 @@ export function AdminUsers() {
   });
   const remove = useAdminAction((username: string) => admin.deleteUser(username));
   const reorder = useAdminAction((usernames: string[]) => admin.reorderUsers(usernames));
+  const link = useAdminAction(({ username, accountId }: { username: string; accountId: number | null }) =>
+    admin.linkUserAccount(username, accountId),
+  );
 
   function reset() {
     setForm(EMPTY);
@@ -139,7 +146,7 @@ export function AdminUsers() {
         </div>
       </form>
 
-      <FormError error={remove.error ?? reorder.error} />
+      <FormError error={remove.error ?? reorder.error ?? link.error} />
       {users.length === 0 ? (
         <div className="empty">등록된 사용자가 없습니다.</div>
       ) : (
@@ -153,6 +160,7 @@ export function AdminUsers() {
                 <th>별칭</th>
                 <th>이메일</th>
                 <th>Slack ID</th>
+                <th>로그인 계정</th>
                 <th />
               </tr>
             </thead>
@@ -190,6 +198,34 @@ export function AdminUsers() {
                   <td>{u.aliases.join(", ") || <span className="muted">—</span>}</td>
                   <td>{u.email ?? <span className="muted">—</span>}</td>
                   <td>{u.slack_id ?? <span className="muted">—</span>}</td>
+                  <td>
+                    <select
+                      className="cell-select"
+                      aria-label={`${u.username} 로그인 계정`}
+                      value={
+                        link.isPending && link.variables?.username === u.username
+                          ? (link.variables.accountId ?? "")
+                          : (u.account_id ?? "")
+                      }
+                      disabled={link.isPending}
+                      onChange={(e) =>
+                        link.mutate({
+                          username: u.username,
+                          accountId: e.target.value === "" ? null : Number(e.target.value),
+                        })
+                      }
+                    >
+                      <option value="">—</option>
+                      {(accounts ?? []).map((a) => {
+                        const other = users.find((x) => x.account_id === a.id && x.username !== u.username);
+                        return (
+                          <option key={a.id} value={a.id} disabled={other !== undefined}>
+                            {a.name} ({a.login_id}){other ? ` — ${other.username}` : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </td>
                   <td>
                     <div className="row-actions">
                       <button type="button" className="btn small" onClick={() => startEdit(u)}>

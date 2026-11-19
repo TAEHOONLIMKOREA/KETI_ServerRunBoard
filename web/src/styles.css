@@ -1181,6 +1181,89 @@ a.btn:hover {
   align-items: center;
   gap: 6px;
 }
+/* 그룹 탭 폼의 소제목·안내와 체크 목록 (구성원, 서버별 수준) */
+.form-subtitle {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  margin: 12px 0 6px;
+}
+.form-note {
+  font-size: 12px;
+  margin-top: 4px;
+}
+.check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 4px 14px;
+}
+.check-grid label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+.check-grid .check-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.check-grid .mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+/* 계정 탭의 그룹 칸: 누르면 체크 목록이 칸 아래에 뜬다 */
+.picker {
+  position: relative;
+  display: inline-block;
+  max-width: 180px;
+}
+.picker summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker summary::-webkit-details-marker {
+  display: none;
+}
+.picker[open] summary {
+  border-color: var(--accent);
+}
+.picker-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 180px;
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+  font-size: 13px;
+}
+.picker-menu label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+a.badge.warn:hover {
+  text-decoration: none;
+}
 .table-wrap {
   overflow-x: auto;
 }

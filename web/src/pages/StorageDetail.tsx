@@ -385,7 +385,7 @@ export default function StorageDetail() {
           <ConnDot status={n.conn_status} />
         </span>
         <span className="muted">마지막 보고 {fmtAgo(n.age_s)}</span>
-        <TerminalLink kind="storage" nodeKey={n.key} name={n.display_name} labeled />
+        {n.access === "use" && <TerminalLink kind="storage" nodeKey={n.key} name={n.display_name} labeled />}
         <Badges items={n.badges} />
         {n.clock_skew_flag && <span className="badge warn">시계 오차</span>}
       </div>

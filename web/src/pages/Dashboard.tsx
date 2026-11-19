@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useOverview } from "../api";
 import { Legend } from "../components/Legend";
 import { NodeCard } from "../components/NodeCard";
+import { NoNodes } from "../components/NoNodes";
 import { ErrorBox, Loading } from "../components/Status";
 import { FOLDED_KEY, PINNED_KEY, useStoredKeys } from "../prefs";
 import { matchSearch, searchSuffix, useSearchQuery } from "../search";
@@ -43,7 +44,7 @@ export default function Dashboard() {
       {cards.length === 0 ? (
         <div className="empty">
           {data.nodes.length === 0 ? (
-            "노드가 없습니다."
+            <NoNodes />
           ) : (
             <>
               검색 결과가 없습니다.{" "}

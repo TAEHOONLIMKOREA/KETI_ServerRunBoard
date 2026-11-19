@@ -129,7 +129,9 @@ export function StorageCard({ node, pinned, folded, onPin, onFold }: CardProps) 
         <span className="right">
           마지막 보고 {fmtAgo(node.age_s)}
           <span className="card-tools">
-            <TerminalLink kind="storage" nodeKey={node.key} name={node.display_name} />
+            {node.access === "use" && (
+              <TerminalLink kind="storage" nodeKey={node.key} name={node.display_name} />
+            )}
             <button
               type="button"
               className="icon-btn"

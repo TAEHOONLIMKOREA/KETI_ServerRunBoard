@@ -2,7 +2,7 @@ import { type UseMutationResult, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 import { admin, useAdminAction, useAdminNodes } from "../../api";
-import { fmtAgo, fmtHostPort, kindLabel } from "../../format";
+import { accessLabel, fmtAgo, fmtHostPort, kindLabel } from "../../format";
 import type { NodeBrief } from "../../types";
 import { ConnDot } from "../NodeCard";
 import { ErrorBox, Loading } from "../Status";
@@ -41,8 +41,22 @@ function parseSsh(text: string): { host: string | null; port: number | null } | 
 
 const BAD_PORT = "포트는 1~65535 사이의 숫자입니다.";
 
+/** 그룹 칸: 그 노드를 배정한 그룹 (보기 수준이면 표시). 없으면 미배정이고 관리자만 본다. 그룹은 그룹 탭에서 고친다. */
+function GroupsCell({ node }: { node: NodeBrief }) {
+  if (node.groups.length === 0) {
+    return (
+      <Link to="/admin?tab=groups" className="badge warn" title="관리자만 봅니다. 그룹 탭에서 배정합니다">
+        미배정
+      </Link>
+    );
+  }
+  const text = node.groups.map((g) => (g.level === "use" ? g.name : `${g.name} (${accessLabel.view})`)).join(", ");
+  return <span title={text}>{text}</span>;
+}
+
 /**
- * 노드는 처음 보고할 때 자동 등록된다. 여기서는 화면 이름을 바꾸거나 끊긴 노드를 지운다. GPU 노드 다음에 스토리지 노드.
+ * 노드는 처음 보고할 때 자동 등록된다. 여기서는 화면 이름을 바꾸거나 끊긴 노드를 지운다. 미배정 노드가 먼저, 그다음
+ * GPU 노드와 스토리지 노드 (서버 순서).
  * 터미널의 SSH 주소(비우면 보고된 IP·22)와 호스트 키도 여기서 정한다. 호스트 키는 서버가 노드에서 가져와 등록한다.
  */
 export function AdminNodes() {
@@ -133,6 +147,8 @@ export function AdminNodes() {
   if (isLoading) return <Loading />;
   if (loadError) return <ErrorBox error={loadError} />;
   if (!data) return null;
+  // 미배정 노드(관리자만 본다)를 맨 위에 둔다. 두 묶음 안은 서버 순서다
+  const rows = [...data.filter((n) => n.groups.length === 0), ...data.filter((n) => n.groups.length > 0)];
 
   return (
     <>
@@ -151,13 +167,14 @@ export function AdminNodes() {
                 <th>IP</th>
                 <th>SSH 주소</th>
                 <th>호스트 키</th>
+                <th>그룹</th>
                 <th>상태</th>
                 <th>마지막 보고</th>
                 <th />
               </tr>
             </thead>
             <tbody>
-              {data.map((n) => {
+              {rows.map((n) => {
                 const id = rowId(n);
                 const offline = n.conn_status === "offline";
                 const pinning = pin.isPending && pin.variables !== undefined && rowId(pin.variables) === id;
@@ -235,6 +252,9 @@ export function AdminNodes() {
                           {pinning ? "등록 중…" : "등록"}
                         </button>
                       )}
+                    </td>
+                    <td className="truncate">
+                      <GroupsCell node={n} />
                     </td>
                     <td className="nowrap">
                       <ConnDot status={n.conn_status} />

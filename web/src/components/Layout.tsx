@@ -46,7 +46,8 @@ export default function Layout() {
   const q = params.get("q") ?? "";
   const connected = data ? data.summary.nodes - data.summary.nodes_offline : null;
   const isAdmin = me?.role === "admin";
-  const pending = isAdmin ? (me.pending_count ?? 0) : 0;
+  // 관리 메뉴의 수: 가입 신청과 어느 그룹에도 없는(미배정) 노드. 둘 다 관리자가 할 일이다
+  const pending = isAdmin ? (me.pending_count ?? 0) + (me.unassigned_count ?? 0) : 0;
 
   function onSearch(value: string) {
     if (pathname === "/gpus") {

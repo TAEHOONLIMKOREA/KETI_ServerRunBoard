@@ -81,9 +81,20 @@ export interface Node {
   gpu_count: number;
   free_gpu_count: number;
   gpus: Gpu[];
+  access: AccessLevel; // 이 노드에 대한 내 수준. 터미널 버튼은 use 일 때만
 }
 
 export type NodeKind = "gpu" | "storage";
+
+/** 노드에 대한 내 수준 (server/runboard_server/access.py). view 는 보기만, use 는 터미널도 연다. */
+export type AccessLevel = "view" | "use";
+
+/** 노드를 배정한 그룹 하나 (관리용 노드 목록). */
+export interface NodeGroup {
+  id: number;
+  name: string;
+  level: AccessLevel;
+}
 
 /** 관리용 노드 목록 한 줄 (/api/v1/admin/nodes, runboard-server nodes list). GPU 는 수만. GPU 노드 다음에 스토리지 노드. */
 export interface NodeBrief {
@@ -102,6 +113,7 @@ export interface NodeBrief {
   ssh_host: string | null; // 관리자가 정한 SSH 주소. null 이면 보고된 IP
   ssh_port: number | null; // 관리자가 정한 포트. null 이면 22
   ssh_fingerprint: string | null; // 등록한 호스트 키 지문 (SHA256:…). null 이면 등록 전
+  groups: NodeGroup[]; // 이 노드를 배정한 그룹. 비면 미배정 (관리자만 본다)
 }
 
 // 노드 터미널 (/api/v1/terminal). server/runboard_server/terminal/target.py, api/terminal.py 와 맞춘다.
@@ -289,9 +301,17 @@ export interface Account {
   last_login_ts: number | null;
 }
 
+/** 관리 화면의 계정 한 줄 (/api/v1/admin/accounts). */
+export interface AdminAccount extends Account {
+  group_ids: number[]; // 든 그룹 ('전체' 는 빼고)
+}
+
 /** 지금 로그인한 계정 (/api/v1/auth/me). */
 export interface Me extends Account {
   pending_count: number | null; // 가입 신청 대기 수. 관리자에게만 숫자
+  unassigned_count: number | null; // 어느 그룹에도 없는 노드 수. 관리자에게만 숫자
+  groups: { id: number; name: string }[]; // 내가 든 그룹 ('전체' 는 빼고)
+  linked_user: { username: string; display_name: string | null } | null; // 내 계정에 연결된 등록 사용자
 }
 
 /** 로그인·가입 응답. token 은 Authorization: Session <token> 으로 보낸다. */
@@ -320,6 +340,7 @@ export interface AccountPatch {
   name?: string;
   affiliation?: string;
   email?: string | null;
+  group_ids?: number[]; // 든 그룹 전부 ('전체' 는 빼고)
 }
 
 // 스토리지 (/api/v1/storage). server/runboard_server/storage/views.py 와 맞춘다.
@@ -451,6 +472,7 @@ export interface StorageNode {
   arrays: StorageArray[];
   nets: StorageNet[];
   dirs: StorageDir[];
+  access: AccessLevel; // 이 노드에 대한 내 수준. 터미널 버튼은 use 일 때만
 }
 
 /** 끊긴 노드도 마지막 값으로 센다. */
@@ -517,6 +539,28 @@ export interface UserFields {
 
 export interface AdminUser extends UserFields {
   username: string;
+  account_id?: number | null; // 연결된 로그인 계정. 만들거나 고칠 때 보낸 값은 쓰지 않는다 (linkUserAccount 로만)
+}
+
+// 서버별 권한 (/api/v1/admin/groups). server/runboard_server/access.py 와 맞춘다.
+
+export interface GroupNode {
+  kind: NodeKind;
+  key: string;
+  level: AccessLevel;
+}
+
+export interface GroupFields {
+  name: string;
+  note: string | null;
+}
+
+export interface Group extends GroupFields {
+  id: number;
+  builtin: boolean; // '전체' 그룹. 승인된 계정 모두가 구성원이다
+  created_ts: number;
+  member_ids: number[]; // '전체' 그룹은 비어 있다
+  nodes: GroupNode[];
 }
 
 export interface ServiceFields {

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useStorageOverview } from "../api";
+import { NoNodes } from "../components/NoNodes";
 import { ErrorBox, Loading } from "../components/Status";
 import { StorageCard } from "../components/StorageCard";
 import { fmtBytePair } from "../format";
@@ -48,7 +49,7 @@ export default function Storage() {
       {nodes.length === 0 ? (
         <div className="empty">
           {data.nodes.length === 0 ? (
-            "노드가 없습니다."
+            <NoNodes />
           ) : (
             <>
               검색 결과가 없습니다.{" "}

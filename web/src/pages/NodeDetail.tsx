@@ -50,7 +50,7 @@ export default function NodeDetail() {
           <ConnDot status={n.conn_status} />
         </span>
         <span className="muted">마지막 보고 {fmtAgo(n.age_s)}</span>
-        <TerminalLink kind="gpu" nodeKey={n.key} name={n.display_name} labeled />
+        {n.access === "use" && <TerminalLink kind="gpu" nodeKey={n.key} name={n.display_name} labeled />}
       </div>
 
       <section className="card">

@@ -66,7 +66,7 @@ export function NodeCard({ node, gpus, searching, pinned, folded, onPin, onFold 
         <span className="right">
           마지막 보고 {fmtAgo(node.age_s)}
           <span className="card-tools">
-            <TerminalLink kind="gpu" nodeKey={node.key} name={node.display_name} />
+            {node.access === "use" && <TerminalLink kind="gpu" nodeKey={node.key} name={node.display_name} />}
             <button
               type="button"
               className="icon-btn"

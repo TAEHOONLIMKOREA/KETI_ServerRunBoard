@@ -7,7 +7,7 @@ import { Field, FormError, FormOk, blank, useConfirmCheck, useFlash } from "../c
 import { roleLabel } from "../format";
 import type { Me } from "../types";
 
-/** 내 정보: 이름·소속·이메일, 비밀번호 변경, 테마, 로그아웃. 아이디와 역할은 관리자만 바꾼다. */
+/** 내 정보: 이름·소속·이메일, 서버 권한, 비밀번호 변경, 테마, 로그아웃. 아이디·역할·그룹은 관리자만 바꾼다. */
 export default function Account() {
   const { data: me } = useMe();
   const logout = useLogout();
@@ -22,6 +22,7 @@ export default function Account() {
         </button>
       </div>
       <ProfileForm me={me} />
+      <AccessInfo me={me} />
       <PasswordForm me={me} />
       <ThemeSelect />
     </>
@@ -93,6 +94,33 @@ function ProfileForm({ me }: { me: Me }) {
         <FormError error={save.error} />
       </div>
     </form>
+  );
+}
+
+/**
+ * 서버 권한 (보기만): 내가 든 그룹과 내 계정에 연결된 등록 사용자. 이용자는 자기 그룹과 '전체' 그룹에 배정된 서버만 본다.
+ * 둘 다 관리자가 관리 화면에서 정한다.
+ */
+function AccessInfo({ me }: { me: Me }) {
+  const admin = me.role === "admin";
+  const groups = me.groups.map((g) => g.name).join(", ");
+  const user = me.linked_user;
+  return (
+    <div className="form">
+      <div className="form-title">서버 권한</div>
+      <div className="form-grid">
+        <Field label="그룹" hint={admin ? undefined : "'전체' 그룹의 서버도 봅니다"}>
+          <input value={admin ? "관리자는 모든 서버를 봅니다" : groups || "없음"} disabled />
+        </Field>
+        <Field label="연결된 사용자" hint="작업 소유자로 등록된 Linux 계정">
+          <input
+            value={user ? `${user.username}${user.display_name ? ` (${user.display_name})` : ""}` : "없음"}
+            disabled
+          />
+        </Field>
+      </div>
+      {!admin && <div className="muted form-note">그룹과 연결된 사용자는 관리자에게 요청합니다.</div>}
+    </div>
   );
 }
 

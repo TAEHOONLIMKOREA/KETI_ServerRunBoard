@@ -1,29 +1,34 @@
 import { type FormEvent, useState } from "react";
-import { admin, useAccounts, useAdminAction, useMe } from "../../api";
+import { admin, useAccounts, useAdminAction, useGroups, useMe } from "../../api";
 import { fmtStamp, roleLabel } from "../../format";
-import type { Account, Role } from "../../types";
+import type { AdminAccount, Role } from "../../types";
 import { ErrorBox, Loading } from "../Status";
 import { FormError, FormOk, useFlash } from "./common";
+import { GroupPicker } from "./GroupPicker";
 
 const ROLES: Role[] = ["pending", "user", "admin"];
 
 /** 계정 하나에 하는 일. 한 mutation 으로 받아 오류(마지막 관리자 409 등)를 탭 위 한 줄에 보인다. */
 type Change =
-  | { kind: "role"; account: Account; role: Role }
-  | { kind: "password"; account: Account; password: string }
-  | { kind: "delete"; account: Account };
+  | { kind: "role"; account: AdminAccount; role: Role }
+  | { kind: "groups"; account: AdminAccount; groupIds: number[] }
+  | { kind: "password"; account: AdminAccount; password: string }
+  | { kind: "delete"; account: AdminAccount };
 
-function who(a: Account): string {
+function who(a: AdminAccount): string {
   return `${a.name} (${a.login_id})`;
 }
 
 /**
  * 로그인 계정. 가입하면 대기자이고 관리자가 이용자나 관리자로 승인한다. 대기자 줄이 맨 위다.
+ * 그룹 칸에서 든 그룹을 고르면 바로 저장된다. 대기자도 고를 수 있어 승인하기 전에 그룹을 정해 둔다 (이용자는 자기 그룹과
+ * '전체' 그룹의 서버만 본다).
  * 자기 줄은 역할과 삭제를 막는다 (관리 화면을 쓰는 중에 권한을 잃지 않게). 비밀번호 재설정도 막는다:
  * 재설정은 그 계정의 세션을 모두 끝내 자기 로그인까지 끊는다. 자기 비밀번호는 내 정보에서 바꾼다.
  */
 export function AdminAccounts() {
   const { data: accounts, error, isLoading } = useAccounts();
+  const { data: groups } = useGroups();
   const { data: me } = useMe();
   const [resetting, setResetting] = useState<number | null>(null);
   const [password, setPassword] = useState("");
@@ -31,17 +36,18 @@ export function AdminAccounts() {
 
   const change = useAdminAction((c: Change) => {
     if (c.kind === "role") return admin.patchAccount(c.account.id, { role: c.role });
+    if (c.kind === "groups") return admin.patchAccount(c.account.id, { group_ids: c.groupIds });
     if (c.kind === "password") return admin.resetPassword(c.account.id, c.password);
     return admin.deleteAccount(c.account.id);
   });
 
-  function setRole(a: Account, role: Role) {
+  function setRole(a: AdminAccount, role: Role) {
     if (role === a.role) return;
     if (role === "admin" && !window.confirm(`${who(a)} 계정을 관리자로 바꿉니다.`)) return;
     change.mutate({ kind: "role", account: a, role });
   }
 
-  function confirmDelete(a: Account) {
+  function confirmDelete(a: AdminAccount) {
     const text = a.role === "pending" ? `${who(a)} 가입 신청을 거절합니다.` : `${who(a)} 계정을 삭제합니다.`;
     if (window.confirm(text)) {
       if (resetting === a.id) setResetting(null);
@@ -49,13 +55,13 @@ export function AdminAccounts() {
     }
   }
 
-  function startReset(a: Account) {
+  function startReset(a: AdminAccount) {
     setResetting(a.id);
     setPassword("");
     change.reset();
   }
 
-  function submitReset(e: FormEvent, a: Account) {
+  function submitReset(e: FormEvent, a: AdminAccount) {
     e.preventDefault();
     change.mutate(
       { kind: "password", account: a, password },
@@ -73,8 +79,9 @@ export function AdminAccounts() {
   if (error) return <ErrorBox error={error} />;
   if (!accounts) return null;
 
-  // 역할을 바꾸는 동안은 고른 값을 보인다 (다시 읽을 때까지 앞 값으로 튀지 않게)
+  // 역할·그룹을 바꾸는 동안은 고른 값을 보인다 (다시 읽을 때까지 앞 값으로 튀지 않게)
   const asked = change.isPending && change.variables?.kind === "role" ? change.variables : null;
+  const picking = change.isPending && change.variables?.kind === "groups" ? change.variables : null;
 
   return (
     <>
@@ -91,6 +98,7 @@ export function AdminAccounts() {
                 <th>소속</th>
                 <th>이메일</th>
                 <th>역할</th>
+                <th>그룹</th>
                 <th>가입</th>
                 <th>마지막 로그인</th>
                 <th />
@@ -124,6 +132,21 @@ export function AdminAccounts() {
                             </option>
                           ))}
                         </select>
+                      )}
+                    </td>
+                    <td className="nowrap">
+                      {a.role === "admin" ? (
+                        <span className="muted" title="관리자는 모든 서버를 봅니다">
+                          모든 서버
+                        </span>
+                      ) : (
+                        <GroupPicker
+                          groups={groups ?? []}
+                          value={picking?.account.id === a.id ? picking.groupIds : a.group_ids}
+                          label={`${a.login_id} 그룹`}
+                          disabled={change.isPending}
+                          onChange={(ids) => change.mutate({ kind: "groups", account: a, groupIds: ids })}
+                        />
                       )}
                     </td>
                     <td className="nowrap">{fmtStamp(a.created_ts)}</td>

@@ -1,4 +1,4 @@
-import type { ConnStatus, HistoryRange, NodeKind, NoticeLevel, Role, StorageHealth, WorkloadType } from "./types";
+import type { AccessLevel, ConnStatus, HistoryRange, NodeKind, NoticeLevel, Role, StorageHealth, WorkloadType } from "./types";
 
 export function fmtElapsed(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -185,6 +185,12 @@ export const errorCodeLabel: Record<string, string> = {
   ERROR: "오류",
   NO_PERMISSION: "권한 없음",
   NOT_SUPPORTED: "미지원",
+};
+
+/** 노드에 대한 수준 (서버별 권한). 보기는 대시보드·상세·이력, 사용은 그에 더해 터미널 */
+export const accessLabel: Record<AccessLevel, string> = {
+  view: "보기",
+  use: "사용",
 };
 
 export const roleLabel: Record<Role, string> = {

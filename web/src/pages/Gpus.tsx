@@ -8,6 +8,7 @@ import { WorkloadLine } from "../components/GpuRow";
 import { SortIcon } from "../components/Icons";
 import { Legend } from "../components/Legend";
 import { ConnDot } from "../components/NodeCard";
+import { NoNodes } from "../components/NoNodes";
 import { ErrorBox, Loading } from "../components/Status";
 import { fmtMemPair, fmtPct } from "../format";
 import { matchSearch, searchSuffix, useSearchQuery } from "../search";
@@ -208,7 +209,7 @@ export default function Gpus() {
 
       {rows.length === 0 ? (
         <div className="empty">
-          {data.nodes.length === 0 ? "노드가 없습니다." : q ? "검색 결과가 없습니다." : "GPU 가 없습니다."}
+          {data.nodes.length === 0 ? <NoNodes /> : q ? "검색 결과가 없습니다." : "GPU 가 없습니다."}
         </div>
       ) : (
         <div className="table-wrap">
