@@ -81,7 +81,20 @@ function ArrayItem({ a }: { a: StorageArray }) {
   );
 }
 
-/** 디스크 수·최고 온도·이상 디스크 수와 노드 전체 속도. */
+/** 컨테이너 수와 멈춘 수. 감시 대상이 멈췄으면 빨강, 뱃지가 붙은 컨테이너가 있으면 주황. 수집하지 않는 노드는 없다. */
+function Containers({ node }: { node: StorageNode }) {
+  const s = node.container_summary;
+  if (s === null) return null;
+  const cls = s.watched_down > 0 ? "crit-text" : s.flagged > 0 ? "warn-text" : undefined;
+  return (
+    <span className={cls} title={s.watched ? `감시 대상 ${s.watched}개 중 멈춤 ${s.watched_down}` : undefined}>
+      컨테이너 {s.total}
+      {s.stopped > 0 && ` (중지 ${s.stopped})`}
+    </span>
+  );
+}
+
+/** 디스크 수·최고 온도·이상 디스크 수, 컨테이너 수와 노드 전체 속도. */
 function Footer({ node }: { node: StorageNode }) {
   const temps = node.disks.flatMap((d) => (d.temp_c === null ? [] : [d.temp_c]));
   const bad = node.disks.filter((d) => d.health !== "ok");
@@ -91,6 +104,7 @@ function Footer({ node }: { node: StorageNode }) {
       <span>디스크 {node.disks.length}개</span>
       {temps.length > 0 && <span>최고 온도 {Math.max(...temps)}°C</span>}
       <span className={badCls}>이상 {bad.length}</span>
+      <Containers node={node} />
       <span>읽기 {fmtRate(node.read_bps)}</span>
       <span>쓰기 {fmtRate(node.write_bps)}</span>
       <span>수신 {fmtRate(node.rx_bps)}</span>

@@ -364,6 +364,74 @@ export interface StorageCapacity {
   health: StorageHealth;
 }
 
+/** 컨테이너가 호스트에 연 포트 하나 (docker run -p). 멈춘 컨테이너는 다시 시작하면 묶을 포트다. */
+export interface PortBinding {
+  host_ip: string; // 0.0.0.0·:: 는 모든 주소
+  host_port: number;
+  container_port: number;
+  protocol: "tcp" | "udp" | "sctp";
+}
+
+export interface ContainerMount {
+  type: string | null; // bind·volume·tmpfs
+  source: string | null; // 호스트 경로
+  destination: string; // 컨테이너 안 경로
+  name: string | null; // 볼륨 이름
+  readonly: boolean;
+}
+
+/** 스토리지 노드의 컨테이너 한 줄. 시각은 에이전트 시계의 epoch 초다. */
+export interface StorageContainer {
+  id: string;
+  name: string;
+  image: string;
+  state: string; // created·running·paused·restarting·removing·exited·dead
+  network_mode: string | null;
+  compose_project: string | null;
+  compose_service: string | null;
+  labels: Record<string, string>; // runboard. 라벨만
+  ports: PortBinding[];
+  health: "starting" | "healthy" | "unhealthy" | null; // HEALTHCHECK 결과
+  created_ts: number | null;
+  started_ts: number | null;
+  finished_ts: number | null;
+  exit_code: number | null;
+  oom_killed: boolean | null;
+  restart_count: number | null;
+  restart_policy: string | null;
+  mounts: ContainerMount[];
+  cpu_pct: number | null; // 코어 하나 = 100 (docker stats 와 같다)
+  mem_used_bytes: number | null;
+  mem_limit_bytes: number | null; // null = 한도 없음 또는 모름
+  read_bps: number | null;
+  write_bps: number | null;
+  launcher: string | null; // 만든 계정 (runboard.launcher)
+  watched: boolean; // 감시 대상. 멈추면 컨테이너 중지
+  restarts_recent: number; // 최근 10분 동안 늘어난 재시작 횟수
+  flags: string[]; // 컨테이너 중지·재시작 반복·컨테이너 이상·메모리 부족 종료
+  level: StorageHealth;
+}
+
+/** 카드의 컨테이너 한 줄. 실행 중이 아닌 것은 모두 중지로 센다. */
+export interface StorageContainerSummary {
+  total: number;
+  running: number;
+  stopped: number;
+  watched: number;
+  watched_down: number; // 감시 대상 중 실행 중임을 확인하지 못한 수
+  flagged: number;
+}
+
+export interface DockerInfo {
+  version: string | null;
+  api_version: string | null;
+  images_bytes: number | null;
+  containers_bytes: number | null; // 컨테이너의 쓰기 층
+  volumes_bytes: number | null;
+  build_cache_bytes: number | null;
+  df_measured_ts: number | null; // 디스크 사용량을 잰 시각
+}
+
 /** 볼륨 표의 한 줄 (ZFS 데이터셋 포함). */
 export interface StorageVolume {
   mount: string;
@@ -378,6 +446,7 @@ export interface StorageVolume {
   used_pct: number;
   inodes_pct: number | null;
   health: StorageHealth;
+  containers: string[]; // 이 볼륨의 경로를 마운트한 컨테이너 (노드 상세에서만)
 }
 
 export interface StorageDisk {
@@ -472,6 +541,10 @@ export interface StorageNode {
   arrays: StorageArray[];
   nets: StorageNet[];
   dirs: StorageDir[];
+  container_summary: StorageContainerSummary | null; // null = 컨테이너를 수집하지 않는 노드
+  containers: StorageContainer[] | null; // 노드 상세에서만. 개요에서는 null
+  watched_missing: string[]; // 감시 대상인데 목록에 없는 이름 (노드 상세에서만)
+  docker: DockerInfo | null;
   access: AccessLevel; // 이 노드에 대한 내 수준. 터미널 버튼은 use 일 때만
 }
 

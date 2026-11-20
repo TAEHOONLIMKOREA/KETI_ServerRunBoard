@@ -239,5 +239,26 @@ export const WARN_BADGES = new Set([
   "읽기 전용",
   "디스크 주의",
   "디스크 온도",
+  "재시작 반복",
+  "컨테이너 이상",
+  "메모리 부족 종료",
 ]);
-export const CRIT_BADGES = new Set(["용량 부족", "어레이 이상", "디스크 고장"]);
+export const CRIT_BADGES = new Set(["용량 부족", "어레이 이상", "디스크 고장", "컨테이너 중지"]);
+
+/** Docker 컨테이너 상태 (State.Status). */
+export const containerStateLabel: Record<string, string> = {
+  running: "실행 중",
+  exited: "중지",
+  created: "만들기만 함",
+  paused: "일시 정지",
+  restarting: "재시작 중",
+  removing: "지우는 중",
+  dead: "죽음",
+};
+
+/** HEALTHCHECK 결과. */
+export const containerHealthLabel: Record<string, string> = {
+  healthy: "정상",
+  unhealthy: "이상",
+  starting: "확인 중",
+};

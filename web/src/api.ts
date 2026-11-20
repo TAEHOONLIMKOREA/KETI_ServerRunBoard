@@ -391,6 +391,9 @@ export const admin = {
     send<NodeBrief>("POST", `${ADMIN}/nodes/${enc(key)}/ssh-key?kind=${kind}`),
   unpinHostKey: (kind: NodeKind, key: string) =>
     send<void>("DELETE", `${ADMIN}/nodes/${enc(key)}/ssh-key?kind=${kind}`),
+  // 스토리지 노드의 감시 대상 컨테이너 (이름 전부를 보낸다)
+  setWatchedContainers: (key: string, names: string[]) =>
+    send<{ names: string[] }>("PUT", `${ADMIN}/nodes/${enc(key)}/watched-containers`, { names }),
   patchAccount: (id: number, fields: AccountPatch) => send<AdminAccount>("PATCH", `${ADMIN}/accounts/${id}`, fields),
   resetPassword: (id: number, newPassword: string) =>
     send<void>("PUT", `${ADMIN}/accounts/${id}/password`, { new_password: newPassword }),

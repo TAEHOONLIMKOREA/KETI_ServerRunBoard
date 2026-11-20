@@ -1,11 +1,12 @@
 import { useParams } from "react-router-dom";
-import { useStorageHistory, useStorageNode } from "../api";
+import { useMe, useStorageHistory, useStorageNode } from "../api";
 import { Badge, Badges, HealthBadge } from "../components/Badges";
 import { Bar } from "../components/Bar";
 import { HistoryHead, useHistoryRange } from "../components/HistoryChart";
 import { ConnDot } from "../components/NodeCard";
 import { ErrorBox, Loading } from "../components/Status";
 import { StorageCharts } from "../components/StorageCharts";
+import { ContainerSection } from "../components/StorageContainers";
 import { TerminalLink } from "../components/TerminalLink";
 import {
   errorCodeLabel,
@@ -96,8 +97,9 @@ function CapacityTable({ rows }: { rows: StorageCapacity[] }) {
   );
 }
 
-/** 마운트된 볼륨 전부 (ZFS 데이터셋 포함). 전체는 예약 블록까지 든 크기다. */
+/** 마운트된 볼륨 전부 (ZFS 데이터셋 포함). 전체는 예약 블록까지 든 크기다. 컨테이너는 그 볼륨의 경로를 마운트한 것. */
 function VolumeTable({ volumes }: { volumes: StorageVolume[] }) {
+  const withContainers = volumes.some((v) => v.containers.length > 0);
   return (
     <div className="table-wrap one-line">
       <table>
@@ -112,6 +114,7 @@ function VolumeTable({ volumes }: { volumes: StorageVolume[] }) {
             <th className="num">전체</th>
             <th className="num">inode</th>
             <th>건강</th>
+            {withContainers && <th>컨테이너</th>}
           </tr>
         </thead>
         <tbody>
@@ -133,6 +136,11 @@ function VolumeTable({ volumes }: { volumes: StorageVolume[] }) {
               <td>
                 <HealthBadge health={v.health} />
               </td>
+              {withContainers && (
+                <td className="mono truncate" title={v.containers.join(", ")}>
+                  {v.containers.join(", ") || "—"}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -369,6 +377,7 @@ function HistorySection({ node }: { node: StorageNode }) {
 export default function StorageDetail() {
   const { key = "" } = useParams();
   const node = useStorageNode(key);
+  const { data: me } = useMe();
 
   if (node.isLoading) return <Loading />;
   if (node.error) return <ErrorBox error={node.error} />;
@@ -466,6 +475,9 @@ export default function StorageDetail() {
           <h2>디렉터리</h2>
           <DirTable dirs={n.dirs} />
         </>
+      )}
+      {(n.container_summary !== null || n.watched_missing.length > 0) && (
+        <ContainerSection node={n} isAdmin={me?.role === "admin"} />
       )}
       {n.errors.length > 0 && (
         <>

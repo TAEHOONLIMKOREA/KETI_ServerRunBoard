@@ -782,6 +782,13 @@ a:hover {
 tr.muted-row td {
   color: var(--muted);
 }
+tr.muted-row td.crit-text {
+  color: var(--red);
+}
+.st-docker {
+  margin: -4px 0 8px;
+  font-size: 12px;
+}
 
 /* ---------- badges ---------- */
 .badge {
@@ -1760,4 +1767,25 @@ td.notice-cell {
   flex: 1;
   min-width: 0;
   min-height: 0;
+}
+
+/* ---------- 컨테이너 표 ---------- */
+/* 칸 안에서 줄을 바꾸지 않고 긴 칸(이미지·포트·마운트)만 줄임표로 자른다. 넘치면 표가 옆으로 스크롤한다 */
+.container-table th,
+.container-table td {
+  white-space: nowrap;
+}
+.container-table td {
+  vertical-align: top;
+}
+.container-table td.truncate {
+  max-width: 240px;
+}
+.container-table .sub {
+  font-size: 12px;
+}
+.container-table .flags {
+  margin-top: 3px;
+  display: flex;
+  gap: 4px;
 }
