@@ -5,6 +5,7 @@
 노드는 이미 DB 에 있으므로 목록, 화면 이름 변경과 삭제만 한다. GPU 노드와 스토리지 노드를 함께 다루고
 식별자가 두 종류에서 겹칠 수 있어 ?kind=gpu|storage 로 가린다.
 노드의 터미널 접속 정보(ssh_targets)도 여기서 고친다: SSH 주소·포트, 호스트 키 등록·초기화.
+스토리지 노드의 감시 대상 컨테이너(storage_watched_containers)도 DB 에 쓰고 스토리지 엔진의 사본을 바꾼다.
 서버별 권한(그룹·구성원·그룹의 서버)도 DB 에 쓰고 다시 읽어 권한 사본(access.py)에 넣는다. 사용자에 로그인 계정을
 잇는 것도 여기다. router 전체에 require_admin 을 걸어 관리자만 쓴다 (계정 API 는 api/accounts.py).
 """
@@ -64,6 +65,25 @@ class NodeRename(BaseModel):
         if not value:
             raise ValueError("화면 이름을 적는다")
         return check_chars(value, "화면 이름")
+
+
+class WatchedContainers(BaseModel):
+    names: list[Annotated[str, Field(max_length=128)]] = Field(
+        default_factory=list, max_length=256, description="감시 대상 컨테이너 이름 전부"
+    )
+
+    @field_validator("names")
+    @classmethod
+    def _names(cls, value: list[str]) -> list[str]:
+        out: list[str] = []
+        for name in value:
+            name = name.strip().lstrip("/")
+            if not name:
+                raise ValueError("컨테이너 이름을 적는다")
+            check_chars(name, "컨테이너 이름")
+            if name not in out:
+                out.append(name)
+        return out
 
 
 class GroupFields(BaseModel):
@@ -505,6 +525,31 @@ def delete_node(key: str, request: Request, kind: NodeKind = None) -> Response:
         raise _not_found("노드가", key)
     reload_access(request)
     return Response(status_code=204)
+
+
+@router.put("/nodes/{key}/watched-containers", response_model=WatchedContainers)
+def set_watched_containers(
+    key: str, body: WatchedContainers, request: Request, admin: AdminAccount
+) -> WatchedContainers:
+    """스토리지 노드의 감시 대상 컨테이너를 names 로 바꾼다 (이름 순으로 돌려준다).
+
+    감시 대상이 실행 중이 아니거나 목록에서 사라지면 '컨테이너 중지' 뱃지가 붙는다. 지금 목록에 없는 이름도 받는다
+    (지웠다가 다시 만들 컨테이너). 노드 삭제와 같은 엔진 락 안에서 쓴다 (지워진 노드의 행이 남지 않게).
+    """
+    repo = _repo(request)
+    storage = request.app.state.storage
+    with storage.lock:
+        if not storage.has_node(key):
+            raise _not_found("노드가", key)
+        names = repo.set_watched_containers(key, body.names, storage.clock(), admin.login_id)
+        storage.set_watched(key, names)
+    log.info(
+        "스토리지 노드 %s 감시 대상: %s (관리자 %s)",
+        key,
+        ", ".join(sorted(names)) or "없음",
+        admin.login_id,
+    )
+    return WatchedContainers(names=sorted(names))
 
 
 # ---------------------------------------------------------------------- 노드 터미널 (SSH)

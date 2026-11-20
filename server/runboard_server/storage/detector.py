@@ -4,6 +4,12 @@
 NO_PERMISSION 이 있으면 적어도 warn 이다. NOT_SUPPORTED(SMART 없음, USB 브리지 등)는 늘 그런 것이라 건강을
 올리지 않고 상세에만 보인다.
 
+컨테이너(P2-1)는 감시 대상(관리자가 켠 컨테이너 이름)이 실행 중이 아니거나 목록에 없으면 crit(`컨테이너 중지`),
+재시작을 되풀이하거나(restarting, 또는 RESTART_WINDOW_S 안에 재시작 횟수가 RESTART_LOOP 이상 늘었다) 건강 검사에
+실패했거나(unhealthy) 마지막 종료가 메모리 부족이면 warn 이다. 멈춘 컨테이너가 일부러 멈춘 것인지는 값만으로 알 수
+없으므로 감시 대상이 아니면 멈춤만으로는 뱃지를 붙이지 않는다. Docker 를 읽지 못한 보고(containers 가 null 이고 docker
+오류가 있다)에서는 감시 대상을 모두 확인하지 못한 것(중지)으로 본다.
+
 용량 행은 카드와 이력의 단위다. ZFS 가 아닌 볼륨 하나씩, 그리고 ZFS 풀 하나씩이다. ZFS 데이터셋은 저마다 풀
 전체의 여유 공간을 보여 같은 값이 겹치므로 풀로 묶는다. 사용률은 df 처럼 used/(used+free) 다 (예약 블록은 빠진다).
 """
@@ -15,7 +21,13 @@ from dataclasses import dataclass
 from typing import Literal
 
 from runboard_common.schemas import ReportError
-from runboard_common.storage import ArrayReport, DiskReport, StorageReport, VolumeReport
+from runboard_common.storage import (
+    ArrayReport,
+    ContainerReport,
+    DiskReport,
+    StorageReport,
+    VolumeReport,
+)
 from runboard_server.config import StorageSection
 
 Level = Literal["ok", "warn", "crit"]
@@ -25,6 +37,13 @@ _NETWORK_FS = frozenset({"cifs", "smb3", "smbfs", "ceph", "glusterfs", "autofs"}
 # 노드 건강을 올리는 수집 오류 코드
 _RAISING_CODES = frozenset({"ERROR", "NO_PERMISSION"})
 RATES = ("read_bps", "write_bps", "rx_bps", "tx_bps")
+RESTART_WINDOW_S = 600.0  # 재시작 반복을 보는 구간
+RESTART_LOOP = 3  # 구간 안에 이만큼 늘면 재시작 반복
+DOWN = "컨테이너 중지"
+RESTARTING = "재시작 반복"
+UNHEALTHY = "컨테이너 이상"
+OOM = "메모리 부족 종료"
+CONTAINER_BADGES = (DOWN, RESTARTING, UNHEALTHY, OOM)
 
 
 def worst(levels: Iterable[Level]) -> Level:
@@ -191,9 +210,84 @@ def node_health(
     disks: Iterable[Level],
     arrays: Iterable[Level],
     errors: Iterable[ReportError],
+    containers: Iterable[Level] = (),
 ) -> Level:
-    level = worst((*rows, *disks, *arrays))
+    level = worst((*rows, *disks, *arrays, *containers))
     return worst((level, "warn")) if collect_error(errors) else level
+
+
+# ---------------------------------------------------------------------- 컨테이너
+
+Samples = list[tuple[float, int]]
+
+
+def track_restarts(
+    history: dict[str, Samples], containers: Iterable[ContainerReport], ts: float
+) -> dict[str, Samples]:
+    """컨테이너 ID → (시각, 재시작 횟수) 바뀐 때만. 구간 밖의 것은 구간 시작 직전 하나만 남긴다 (그때의 횟수).
+
+    횟수가 줄면(데몬이 다시 셌다) 처음부터 센다. 목록에서 사라진 컨테이너는 지운다.
+    """
+    out: dict[str, Samples] = {}
+    cut = ts - RESTART_WINDOW_S
+    for c in containers:
+        if c.restart_count is None:
+            continue
+        samples = history.get(c.id, [])
+        if samples and c.restart_count < samples[-1][1]:
+            samples = []
+        if not samples or samples[-1][1] != c.restart_count:
+            samples = [*samples, (ts, c.restart_count)]
+        while len(samples) > 1 and samples[1][0] <= cut:
+            samples = samples[1:]
+        out[c.id] = samples
+    return out
+
+
+def restart_increase(samples: Samples | None) -> int:
+    """구간 안에 늘어난 재시작 횟수."""
+    if not samples or len(samples) < 2:
+        return 0
+    return max(0, samples[-1][1] - samples[0][1])
+
+
+def container_flags(c: ContainerReport, watched: bool, increase: int) -> list[str]:
+    """컨테이너 한 줄의 뱃지. 이 순서로."""
+    flags: list[str] = []
+    if watched and c.state != "running":
+        flags.append(DOWN)
+    if c.state == "restarting" or increase >= RESTART_LOOP:
+        flags.append(RESTARTING)
+    if c.health == "unhealthy":
+        flags.append(UNHEALTHY)
+    if c.oom_killed:
+        flags.append(OOM)
+    return flags
+
+
+def flags_level(flags: Iterable[str]) -> Level:
+    flags = list(flags)
+    if DOWN in flags:
+        return "crit"
+    return "warn" if flags else "ok"
+
+
+def docker_failed(errors: Iterable[ReportError]) -> bool:
+    """이 보고에서 Docker 를 읽지 못했는가 (node 의 docker 오류)."""
+    return any(
+        e.scope == "node" and e.item == "docker" and e.code in _RAISING_CODES for e in errors
+    )
+
+
+def watched_down(report: StorageReport, watched: Iterable[str]) -> list[str]:
+    """감시 대상 중 실행 중임을 확인하지 못한 이름 (이름 순). 컨테이너를 수집하지 않는 보고(옛 에이전트, 끔,
+    첫 바퀴 전)는 확인할 것이 없어 빈 목록이다. Docker 를 읽지 못한 보고면 감시 대상 모두다.
+    """
+    names = sorted(set(watched))
+    if report.containers is None:
+        return names if docker_failed(report.errors) else []
+    running = {c.name for c in report.containers if c.state == "running"}
+    return [n for n in names if n not in running]
 
 
 def badges(
@@ -202,8 +296,12 @@ def badges(
     arrays: list[ArrayReport],
     errors: list[ReportError],
     st: StorageSection,
+    containers: Iterable[str] = (),
 ) -> list[str]:
-    """GPU 뱃지처럼 화면에 그대로 쓰는 한국어. 같은 뱃지는 한 번, 이 순서로."""
+    """GPU 뱃지처럼 화면에 그대로 쓰는 한국어. 같은 뱃지는 한 번, 이 순서로.
+
+    containers 는 컨테이너 뱃지들(줄마다의 뱃지와 감시 대상 중지)이고 CONTAINER_BADGES 순서로 한 번씩 붙인다.
+    """
     out: list[str] = []
     usage = {usage_level(r.used_pct, r.inodes_pct, st) for r in rows}
     if "crit" in usage:
@@ -222,6 +320,8 @@ def badges(
         out.append("디스크 주의")
     if any(disk_hot(d, st) for d in disks):
         out.append("디스크 온도")
+    seen = set(containers)
+    out += [b for b in CONTAINER_BADGES if b in seen]
     if collect_error(errors):
         out.append("수집 오류")
     return out

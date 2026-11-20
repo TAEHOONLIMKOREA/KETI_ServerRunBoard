@@ -57,6 +57,8 @@ class StorageNodeState:
     # 노드 행을 마지막으로 쓴 수신 시각. 0 이면 아직이다 (복원 뒤 첫 보고도 쓴다)
     last_persist_ts: float = 0.0
     bucket: Bucket | None = None  # 열린 5분 버킷. DB 없이 돌면 늘 None
+    # 컨테이너 ID → (시각, 재시작 횟수) 바뀐 때만 (detector.track_restarts). 재시작하면 비어서 시작한다
+    restarts: dict[str, list[tuple[float, int]]] = field(default_factory=dict)
 
     @property
     def info(self) -> StorageNodeInfo:

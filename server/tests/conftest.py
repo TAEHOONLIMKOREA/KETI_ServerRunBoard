@@ -283,7 +283,8 @@ def _storage_report(
 ) -> StorageReport:
     """스토리지 에이전트 보고 (가짜 NAS). 서버 테스트는 runboard_storage_agent 를 import 하지 않고 이것을 쓴다.
 
-    parts 로 volumes·disks·arrays·nets·dirs·errors 를 통째로 바꾼다.
+    parts 로 volumes·disks·arrays·nets·dirs·errors·containers·docker 를 통째로 바꾼다. containers·docker 는 기본이
+    None 이다 (컨테이너를 수집하지 않는 에이전트).
     """
     info = StorageNodeInfo(
         name=node,
@@ -314,6 +315,8 @@ def _storage_report(
             DirUsage(path="/tank/data/datasets", used_bytes=None, error="du: 시간 초과"),
         ],
         "errors": [],
+        "containers": None,
+        "docker": None,
     }
     unknown = set(parts) - set(content)
     if unknown:

@@ -6,6 +6,8 @@ flush : 서버를 끌 때 열린 5분 버킷 저장
 관리  : 노드 이름 변경·삭제 (관리 API)
 범위  : 조회는 요청의 범위(access.Scope)를 받아 그 계정이 볼 수 있는 노드만 담는다. None 은 전부다
 이력  : 용량 행·노드 속도의 5분 버킷 (storage_capacity_samples·storage_io_samples)
+컨테이너: 보고의 컨테이너 목록을 그대로 보이고, 감시 대상(storage_watched_containers 의 메모리 사본, 관리 API 가 고친다)과
+        최근 재시작 횟수로 뱃지를 붙인다. 개요에는 요약만, 노드 상세에는 목록 전부와 볼륨별 컨테이너를 싣는다
 
 락은 GPU 엔진의 것을 같이 쓴다 (create_app). 화면 이름은 두 종류 모두에서 겹치면 안 되므로 처음 붙일 때와 바꿀
 때 다른 종류의 이름(other_names)도 본다. 락이 하나라 두 엔진이 서로 기다리다 멈추지 않는다.
@@ -21,7 +23,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from runboard_common.schemas import ReportError
+from runboard_common.schemas import LAUNCHER_LABEL, ReportError
 from runboard_common.storage import StorageReport
 from runboard_server.access import Scope
 from runboard_server.config import ServerConfig
@@ -30,23 +32,32 @@ from runboard_server.core.history import BUCKET_S, RANGES, Range, bucket_start, 
 from runboard_server.core.state import free_name, node_key
 from runboard_server.errors import Conflict
 from runboard_server.storage.detector import (
+    DOWN,
     array_level,
     badges,
     capacity_rows,
+    container_flags,
     disk_level,
+    flags_level,
     inodes_pct,
+    is_network_fs,
     node_health,
     node_rates,
     pct,
+    restart_increase,
     row_level,
+    track_restarts,
     used_pct,
     volume_level,
+    watched_down,
 )
 from runboard_server.storage.history import capacity_series, io_points
 from runboard_server.storage.state import Bucket, StorageNodeState
 from runboard_server.storage.views import (
     StorageArrayOut,
     StorageCapacityOut,
+    StorageContainerOut,
+    StorageContainerSummary,
     StorageDiskOut,
     StorageHistoryOut,
     StorageNodeOut,
@@ -103,6 +114,8 @@ class StorageEngine:
         self.clock = clock
         self.lock = lock if lock is not None else threading.RLock()
         self.nodes: dict[str, StorageNodeState] = {}
+        # 노드 식별자 → 감시 대상 컨테이너 이름. DB(storage_watched_containers)가 원본이고 restore·set_watched 가 넣는다
+        self.watched: dict[str, frozenset[str]] = {}
         # 다른 종류(GPU) 노드의 이름(화면 이름·식별자·호스트명) → 호스트명. create_app 이 GPU 엔진의 names 를
         # 잇는다. 락 안에서만 부른다
         self.other_names: Callable[[], dict[str, str]] = dict
@@ -116,9 +129,11 @@ class StorageEngine:
         if self.repo is None:
             return
         nodes = self.repo.load_storage_nodes()
+        watched = self.repo.load_watched_containers()
         with self.lock:
             for node in nodes:
                 self.nodes.setdefault(node.key, node)
+            self.watched = dict(watched)
         log.info("복원: 스토리지 노드 %d (비활성화로 시작)", len(nodes))
 
     def ingest(self, report: StorageReport, received_ts: float | None = None) -> None:
@@ -163,6 +178,7 @@ class StorageEngine:
                 log.warning(
                     "스토리지 노드 %s 시계 오차 %.0fs: 수신 시각으로 대체", node.display_name, skew
                 )
+            node.restarts = track_restarts(node.restarts, report.containers or (), ts)
             self._persist(node, received)
             self._collect(node, ts)
 
@@ -273,6 +289,7 @@ class StorageEngine:
                 self._flush(node)
                 self.repo.delete_storage_node(key)
             del self.nodes[key]
+            self.watched.pop(key, None)
             log.info("스토리지 노드 삭제: %s (%s)", node.display_name, key)
             return True
 
@@ -291,6 +308,18 @@ class StorageEngine:
     def names(self) -> dict[str, str]:
         """모든 스토리지 노드의 이름 → 호스트명. GPU 엔진이 이름 겹침을 볼 때 부른다 (같은 락 안에서)."""
         return self._names()
+
+    def set_watched(self, key: str, names: frozenset[str]) -> None:
+        """관리 API 가 DB 에 쓴 뒤 부른다 (노드 삭제와 같은 락 안에서)."""
+        with self.lock:
+            if names:
+                self.watched[key] = frozenset(names)
+            else:
+                self.watched.pop(key, None)
+
+    def watched_of(self, key: str) -> frozenset[str]:
+        with self.lock:
+            return self.watched.get(key, frozenset())
 
     def has_node(self, key: str) -> bool:
         with self.lock:
@@ -345,7 +374,7 @@ class StorageEngine:
             node = self.nodes.get(key)
             if node is None or not _sees(scope, key):
                 return None
-            return self._node_out(node, self.clock() if now is None else now, scope)
+            return self._node_out(node, self.clock() if now is None else now, scope, detail=True)
 
     def node_list(self, now: float | None = None) -> list[NodeBrief]:
         """관리용 노드 목록 (kind storage). 스토리지 대시보드와 같은 순서다."""
@@ -407,13 +436,51 @@ class StorageEngine:
             age_s=max(0.0, now - node.received_ts),
         )
 
+    def _containers(
+        self, node: StorageNodeState
+    ) -> tuple[list[StorageContainerOut], list[str], StorageContainerSummary | None]:
+        """(컨테이너 줄들, 감시 대상 중 확인 못 한 이름, 요약). 수집하지 않는 노드면 ([], …, None)."""
+        r = node.report
+        watched = self.watched.get(node.key, frozenset())
+        down = watched_down(r, watched)
+        if r.containers is None:
+            return [], down, None
+        rows = []
+        for c in r.containers:
+            increase = restart_increase(node.restarts.get(c.id))
+            flags = container_flags(c, c.name in watched, increase)
+            rows.append(
+                StorageContainerOut(
+                    **dict(c),
+                    launcher=c.labels.get(LAUNCHER_LABEL),
+                    watched=c.name in watched,
+                    restarts_recent=increase,
+                    flags=flags,
+                    level=flags_level(flags),
+                )
+            )
+        present = {c.name for c in r.containers}
+        running = sum(1 for c in r.containers if c.state == "running")
+        summary = StorageContainerSummary(
+            total=len(rows),
+            running=running,
+            stopped=len(rows) - running,
+            watched=len(watched),
+            watched_down=len(down),
+            flagged=sum(1 for row in rows if row.flags),
+        )
+        return rows, [n for n in down if n not in present], summary
+
     def _node_out(
-        self, node: StorageNodeState, now: float, scope: Scope | None = None
+        self, node: StorageNodeState, now: float, scope: Scope | None = None, detail: bool = False
     ) -> StorageNodeOut:
+        """detail 이면 컨테이너 목록, 감시 대상 중 없는 이름, 볼륨별 컨테이너도 싣는다 (노드 상세)."""
         r = node.report
         info = r.node
         st = self.st
         rows = capacity_rows(r)
+        containers, missing, summary = self._containers(node)
+        mounted = _mounted_by(r) if detail else {}
         capacity = [
             StorageCapacityOut(
                 id=row.id,
@@ -440,6 +507,7 @@ class StorageEngine:
                     used_pct=used,
                     inodes_pct=inodes,
                     health=volume_level(used, inodes, v.readonly, st),
+                    containers=mounted.get(v.mount, []),
                 )
             )
         disks = [StorageDiskOut(**dict(d), health=disk_level(d, st)) for d in r.disks]
@@ -479,8 +547,16 @@ class StorageEngine:
                 (d.health for d in disks),
                 (a.health for a in arrays),
                 r.errors,
+                [c.level for c in containers] + (["crit"] if missing else []),
             ),
-            badges=badges(rows, r.disks, r.arrays, r.errors, st),
+            badges=badges(
+                rows,
+                r.disks,
+                r.arrays,
+                r.errors,
+                st,
+                [f for c in containers for f in c.flags] + ([DOWN] if missing else []),
+            ),
             errors=list(r.errors),
             capacity=capacity,
             volumes=volumes,
@@ -488,5 +564,30 @@ class StorageEngine:
             arrays=arrays,
             nets=list(r.nets),
             dirs=list(r.dirs),
+            container_summary=summary,
+            containers=containers if detail and summary is not None else None,
+            watched_missing=missing if detail else [],
+            docker=r.docker,
             access="use" if scope is None else (scope.level("storage", node.key) or "view"),
         )
+
+
+def _mounted_by(report: StorageReport) -> dict[str, list[str]]:
+    """볼륨 마운트 위치 → 그 볼륨 안의 호스트 경로를 마운트한 컨테이너 이름 (이름 순).
+
+    컨테이너 마운트의 호스트 경로가 든 볼륨 중 마운트 위치가 가장 긴 것 하나에 붙인다 (/tank/data 가 / 보다 먼저).
+    네트워크 파일시스템과 호스트 경로가 없는 마운트(tmpfs)는 보지 않는다.
+    """
+    mounts = sorted(
+        (v.mount for v in report.volumes if not is_network_fs(v.fstype)), key=len, reverse=True
+    )
+    out: dict[str, set[str]] = {}
+    for c in report.containers or ():
+        for m in c.mounts:
+            if not m.source or not m.source.startswith("/"):
+                continue
+            for mount in mounts:
+                if m.source == mount or m.source.startswith(mount.rstrip("/") + "/"):
+                    out.setdefault(mount, set()).add(c.name)
+                    break
+    return {mount: sorted(names) for mount, names in out.items()}

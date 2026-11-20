@@ -251,6 +251,20 @@ class StorageIoSampleRow(Base):
     samples: Mapped[int] = mapped_column(Integer)
 
 
+class StorageWatchedContainerRow(Base):
+    """스토리지 노드의 감시 대상 컨테이너. 이름으로 가리킨다 (다시 만들면 ID 가 바뀐다). 관리자가 컨테이너 표에서 켠다.
+
+    감시 대상이 실행 중이 아니거나 목록에서 사라지면 '컨테이너 중지' 뱃지가 붙는다. 노드를 지우면 이 행도 지운다.
+    """
+
+    __tablename__ = "storage_watched_containers"
+
+    node_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    added_ts: Mapped[float] = mapped_column(Float)
+    added_by: Mapped[str | None] = mapped_column(String(32))  # 켠 관리자의 login_id
+
+
 # ---------------------------------------------------------------------- 노드 터미널 (terminal/)
 
 

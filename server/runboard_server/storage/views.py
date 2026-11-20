@@ -11,7 +11,15 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from runboard_common.schemas import ReportError
-from runboard_common.storage import ArrayReport, DirUsage, DiskReport, NetReport, VolumeReport
+from runboard_common.storage import (
+    ArrayReport,
+    ContainerReport,
+    DirUsage,
+    DiskReport,
+    DockerInfo,
+    NetReport,
+    VolumeReport,
+)
 from runboard_server.views import AccessLevel, NoticeOut
 
 Health = Literal["ok", "warn", "crit"]
@@ -42,6 +50,10 @@ class StorageVolumeOut(VolumeReport):
     used_pct: float = Field(description="used/(used+free)·100. 둘 다 0 이면 0")
     inodes_pct: float | None
     health: Health
+    containers: list[str] = Field(
+        default_factory=list,
+        description="이 볼륨에 호스트 경로를 마운트한 컨테이너 이름 (노드 상세에서만 채운다)",
+    )
 
 
 class StorageDiskOut(DiskReport):
@@ -50,6 +62,33 @@ class StorageDiskOut(DiskReport):
 
 class StorageArrayOut(ArrayReport):
     health: Health
+
+
+class StorageContainerOut(ContainerReport):
+    """컨테이너 표의 한 줄. 보고 값에 감시 여부와 판정을 더한다."""
+
+    launcher: str | None = Field(description="만든 계정 (runboard.launcher 라벨)")
+    watched: bool = Field(
+        description="감시 대상인가 (관리자가 켠다). 감시 대상이 멈추면 컨테이너 중지"
+    )
+    restarts_recent: int = Field(description="최근 10분 동안 늘어난 재시작 횟수")
+    flags: list[str] = Field(
+        description="이 컨테이너의 뱃지: 컨테이너 중지·재시작 반복·컨테이너 이상·메모리 부족 종료"
+    )
+    level: Health = Field(
+        description="flags 로 정한 건강. 컨테이너 중지는 crit, 그 밖의 뱃지는 warn"
+    )
+
+
+class StorageContainerSummary(BaseModel):
+    """카드의 컨테이너 한 줄. 실행 중이 아닌 것은 모두 중지로 센다 (exited·created·paused·restarting·dead)."""
+
+    total: int
+    running: int
+    stopped: int
+    watched: int = Field(description="감시 대상 수 (목록에 없는 것 포함)")
+    watched_down: int = Field(description="감시 대상 중 실행 중임을 확인하지 못한 수")
+    flagged: int = Field(description="뱃지가 붙은 컨테이너 수")
 
 
 class StorageNodeOut(BaseModel):
@@ -94,6 +133,19 @@ class StorageNodeOut(BaseModel):
     arrays: list[StorageArrayOut]
     nets: list[NetReport]
     dirs: list[DirUsage]
+    container_summary: StorageContainerSummary | None = Field(
+        default=None,
+        description="null 이면 컨테이너를 수집하지 않는 노드 (옛 에이전트, 끔, Docker 없음·읽지 못함)",
+    )
+    containers: list[StorageContainerOut] | None = Field(
+        default=None,
+        description="컨테이너 전부. 노드 상세(/nodes/{key})에서만 채우고 개요에서는 null 이다",
+    )
+    watched_missing: list[str] = Field(
+        default_factory=list,
+        description="감시 대상인데 목록에 없는(또는 Docker 를 읽지 못해 확인 못 한) 이름. 노드 상세에서만 채운다",
+    )
+    docker: DockerInfo | None = Field(default=None, description="Docker 버전과 디스크 사용량")
     access: AccessLevel = Field(
         default="use", description="이 노드에 대한 내 수준. view 는 보기만, use 는 터미널도 연다"
     )

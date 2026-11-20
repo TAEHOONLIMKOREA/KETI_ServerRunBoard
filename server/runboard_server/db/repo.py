@@ -45,6 +45,7 @@ from runboard_server.db.models import (
     StorageCapacitySampleRow,
     StorageIoSampleRow,
     StorageNodeRow,
+    StorageWatchedContainerRow,
     UserRow,
     WorkloadRow,
 )
@@ -806,13 +807,47 @@ class Repository:
                 row.display_name = display_name
 
     def delete_storage_node(self, key: str) -> None:
-        """노드 행과 터미널 접속 정보(ssh_targets)·그룹 배정(group_nodes)을 한 트랜잭션에서 지운다. 5분 버킷은 이력이라
-        보존 기간까지 남긴다.
+        """노드 행과 터미널 접속 정보(ssh_targets)·그룹 배정(group_nodes)·감시 대상 컨테이너를 한 트랜잭션에서
+        지운다. 5분 버킷은 이력이라 보존 기간까지 남긴다.
         """
         with self._sessions.begin() as db:
             db.execute(delete(StorageNodeRow).where(StorageNodeRow.key == key))
             db.execute(_delete_ssh_target("storage", key))
             db.execute(_delete_group_nodes("storage", key))
+            db.execute(
+                delete(StorageWatchedContainerRow).where(StorageWatchedContainerRow.node_key == key)
+            )
+
+    def load_watched_containers(self) -> dict[str, frozenset[str]]:
+        """노드 식별자 → 감시 대상 컨테이너 이름."""
+        out: dict[str, set[str]] = defaultdict(set)
+        with self._sessions() as db:
+            for row in db.scalars(select(StorageWatchedContainerRow)):
+                out[row.node_key].add(row.name)
+        return {key: frozenset(names) for key, names in out.items()}
+
+    def set_watched_containers(
+        self, key: str, names: Collection[str], now: float, by: str | None
+    ) -> frozenset[str]:
+        """노드의 감시 대상을 names 로 바꾼다. 남는 이름의 켠 시각·사람은 그대로 둔다."""
+        wanted = set(names)
+        with self._writing() as db:
+            rows = {
+                r.name: r
+                for r in db.scalars(
+                    select(StorageWatchedContainerRow).where(
+                        StorageWatchedContainerRow.node_key == key
+                    )
+                )
+            }
+            for name, row in rows.items():
+                if name not in wanted:
+                    db.delete(row)
+            for name in sorted(wanted - set(rows)):
+                db.add(
+                    StorageWatchedContainerRow(node_key=key, name=name, added_ts=now, added_by=by)
+                )
+        return frozenset(wanted)
 
     def write_storage_bucket(
         self,
