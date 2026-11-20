@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -22,6 +22,19 @@ LAUNCHER_LABEL = "runboard.launcher"
 
 ProcessType = Literal["C", "G", "C+G"]
 
+# 노드의 Docker 컨테이너 목록(포트 현황·스토리지 컨테이너 현황)의 상한. 넘으면 서버가 422 로 거절한다
+MAX_CONTAINERS = 256
+MAX_CONTAINER_PORTS = 256  # 컨테이너 하나가 연 포트
+MAX_CONTAINER_LABELS = 16
+MAX_PORTS = 2048  # 보고 한 건의 포트 합계: 컨테이너가 연 포트 + 호스트가 듣는 포트
+# 컨테이너 라벨 중 보고에 싣는 것. compose 프로젝트·서비스는 따로 싣는다
+LABEL_PREFIX = "runboard."
+COMPOSE_PROJECT_LABEL = "com.docker.compose.project"
+COMPOSE_SERVICE_LABEL = "com.docker.compose.service"
+
+LabelKey = Annotated[str, Field(min_length=1, max_length=128)]
+LabelValue = Annotated[str, Field(max_length=256)]
+
 
 class ContainerInfo(BaseModel):
     """프로세스가 속한 컨테이너. 에이전트가 cgroup 과 Docker 조회로 채운다."""
@@ -30,6 +43,48 @@ class ContainerInfo(BaseModel):
     name: str | None = None
     image: str | None = None
     labels: dict[str, str] = Field(default_factory=dict)
+
+
+class PortBinding(BaseModel):
+    """컨테이너가 호스트에 연 포트 하나 (docker run -p). 호스트 포트가 없는 EXPOSE 는 넣지 않는다.
+
+    도는 컨테이너는 Docker 가 실제로 묶은 것(GET /containers/json 의 Ports), 멈춘 컨테이너는 다시 시작하면 묶을
+    것(HostConfig.PortBindings)이다. 멈춘 컨테이너의 주소가 비어 있으면(모든 주소) 0.0.0.0 으로 적는다.
+    """
+
+    host_ip: str = Field(max_length=64, description="묶인 주소. 0.0.0.0·:: 는 모든 주소")
+    host_port: int = Field(ge=1, le=65535)
+    container_port: int = Field(ge=1, le=65535)
+    protocol: Literal["tcp", "udp", "sctp"] = "tcp"
+
+
+class ContainerBrief(BaseModel):
+    """노드의 Docker 컨테이너 하나. 멈춘 것도 넣는다 (GET /containers/json?all=1).
+
+    GPU 노드는 이것만 보내고(포트 현황), 스토리지 노드는 상태·자원까지 더한 ContainerReport(storage.py)를 보낸다.
+    라벨은 runboard. 으로 시작하는 것만 싣는다 (실행 계정 runboard.launcher, 소유자 runboard.owner 등).
+    """
+
+    id: str = Field(min_length=12, max_length=64, description="컨테이너 ID (전체 64자)")
+    name: str = Field(min_length=1, max_length=128, description="앞의 / 를 뗀 이름")
+    image: str = Field(max_length=256, description="만들 때 준 이미지 이름")
+    state: str = Field(
+        max_length=16,
+        description="created·running·paused·restarting·removing·exited·dead",
+    )
+    network_mode: str | None = Field(
+        default=None,
+        max_length=64,
+        description="HostConfig.NetworkMode: bridge·host·none·container:<id>·<네트워크 이름>",
+    )
+    compose_project: str | None = Field(default=None, max_length=128)
+    compose_service: str | None = Field(default=None, max_length=128)
+    labels: dict[LabelKey, LabelValue] = Field(
+        default_factory=dict,
+        max_length=MAX_CONTAINER_LABELS,
+        description="runboard. 으로 시작하는 라벨만",
+    )
+    ports: list[PortBinding] = Field(default_factory=list, max_length=MAX_CONTAINER_PORTS)
 
 
 class ProcessReport(BaseModel):

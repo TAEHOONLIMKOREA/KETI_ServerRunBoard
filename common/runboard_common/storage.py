@@ -5,21 +5,25 @@
 
 속도(…_bps, …_iops)는 직전 수집과의 차이를 그 사이 시간으로 나눈 값이다. 첫 수집에는 비교할 값이 없어 None 이다.
 목록 길이는 MAX_ITEMS 까지다. 에이전트는 넘치는 항목을 잘라 내고 errors 에 (node, limit) 를 남긴다.
+
+containers·docker 는 나중에 더한 선택 필드다. None 은 수집하지 않음(옛 에이전트, 설정으로 끔, Docker 소켓 없음,
+Docker 가 응답하지 않음), 빈 목록은 컨테이너가 없음이다. 컨테이너 포트의 합은 MAX_PORTS 까지다.
 """
 
 from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from runboard_common.schemas import ReportError
+from runboard_common.schemas import MAX_CONTAINERS, MAX_PORTS, ContainerBrief, ReportError
 
 STORAGE_SCHEMA_VERSION = 1
 
 # 보고 한 건의 목록 길이 상한. 넘으면 서버가 422 로 거절한다
 MAX_ITEMS = {"volumes": 512, "disks": 256, "arrays": 64, "nets": 64, "dirs": 256, "errors": 256}
 MAX_ARRAY_DEVICES = 128
+MAX_CONTAINER_MOUNTS = 32
 
 DeviceName = Annotated[str, Field(min_length=1, max_length=64)]
 
@@ -155,6 +159,77 @@ class DirUsage(BaseModel):
     error: str | None = Field(default=None, max_length=200)
 
 
+class ContainerMount(BaseModel):
+    """컨테이너의 마운트 하나 (GET /containers/json 의 Mounts)."""
+
+    type: str | None = Field(default=None, max_length=16, description="bind·volume·tmpfs 등")
+    source: str | None = Field(
+        default=None,
+        max_length=256,
+        description="호스트 경로. 볼륨은 /var/lib/docker/volumes/<이름>/_data, tmpfs 는 None",
+    )
+    destination: str = Field(min_length=1, max_length=256, description="컨테이너 안 경로")
+    name: str | None = Field(default=None, max_length=128, description="볼륨 이름 (type volume)")
+    readonly: bool = False
+
+
+class ContainerReport(ContainerBrief):
+    """스토리지 노드의 컨테이너 하나: 목록·포트(ContainerBrief)에 상태·마운트·자원을 더한다.
+
+    상태는 GET /containers/{id}/json 의 State·RestartCount·HostConfig.RestartPolicy 다. 자원은 cgroup v2 의
+    cpu.stat·memory.current·memory.stat·memory.max·io.stat 에서 읽고, 도는 컨테이너만 있다. 읽지 못하면 None.
+    """
+
+    health: Literal["starting", "healthy", "unhealthy"] | None = Field(
+        default=None, description="HEALTHCHECK 결과. 검사가 없으면 None"
+    )
+    created_ts: float | None = Field(default=None, description="만든 시각 (epoch)")
+    started_ts: float | None = Field(default=None, description="마지막으로 시작한 시각")
+    finished_ts: float | None = Field(default=None, description="마지막으로 끝난 시각")
+    exit_code: int | None = Field(default=None, description="마지막 종료 코드")
+    oom_killed: bool | None = Field(default=None, description="마지막 종료가 메모리 부족(OOM)인가")
+    restart_count: int | None = Field(
+        default=None, ge=0, description="재시작 정책으로 다시 띄운 횟수 (Docker 의 RestartCount)"
+    )
+    restart_policy: str | None = Field(
+        default=None, max_length=32, description="no·always·unless-stopped·on-failure"
+    )
+    mounts: list[ContainerMount] = Field(default_factory=list, max_length=MAX_CONTAINER_MOUNTS)
+    cpu_pct: float | None = Field(
+        default=None, ge=0, description="코어 하나를 100 으로 본 CPU 사용률 (docker stats 와 같다)"
+    )
+    mem_used_bytes: int | None = Field(
+        default=None,
+        ge=0,
+        description="memory.current 에서 inactive_file 을 뺀 값 (docker stats 와 같다)",
+    )
+    mem_limit_bytes: int | None = Field(
+        default=None, ge=0, description="memory.max. 한도가 없거나 모르면 None"
+    )
+    read_bps: float | None = Field(default=None, ge=0, description="io.stat 의 rbytes 합의 속도")
+    write_bps: float | None = Field(default=None, ge=0, description="io.stat 의 wbytes 합의 속도")
+
+
+class DockerInfo(BaseModel):
+    """노드의 Docker. 버전은 컨테이너 목록과 같이, 디스크 사용량(GET /system/df)은 느려서 따로 긴 주기로 읽는다."""
+
+    version: str | None = Field(default=None, max_length=32, description="Docker Engine 버전")
+    api_version: str | None = Field(default=None, max_length=16)
+    images_bytes: int | None = Field(
+        default=None, ge=0, description="이미지 전체 (겹치는 층은 한 번)"
+    )
+    containers_bytes: int | None = Field(
+        default=None, ge=0, description="컨테이너의 쓰기 층 합 (SizeRw)"
+    )
+    volumes_bytes: int | None = Field(
+        default=None, ge=0, description="볼륨 합. 크기를 모르는 볼륨은 뺀다"
+    )
+    build_cache_bytes: int | None = Field(default=None, ge=0)
+    df_measured_ts: float | None = Field(
+        default=None, description="디스크 사용량을 잰 시각 (epoch)"
+    )
+
+
 class StorageReport(BaseModel):
     """스토리지 에이전트가 보내는 보고 1건. 항상 노드의 최신 상태 전체다."""
 
@@ -168,6 +243,19 @@ class StorageReport(BaseModel):
     errors: list[ReportError] = Field(
         default_factory=list,
         max_length=MAX_ITEMS["errors"],
-        description="scope: node·volume:<mount>·disk:<이름>·array:<이름>·net:<이름>. "
+        description="scope: node·volume:<mount>·disk:<이름>·array:<이름>·net:<이름>·container:<이름>. "
         "code 가 NOT_SUPPORTED 인 것은 노드 상태를 경고로 올리지 않는다",
     )
+    containers: list[ContainerReport] | None = Field(
+        default=None,
+        max_length=MAX_CONTAINERS,
+        description="Docker 컨테이너 전부 (멈춘 것 포함). None = 수집하지 않음, [] = 컨테이너 없음",
+    )
+    docker: DockerInfo | None = Field(default=None, description="None = Docker 를 읽지 않음")
+
+    @model_validator(mode="after")
+    def _port_total(self) -> StorageReport:
+        total = sum(len(c.ports) for c in self.containers or ())
+        if total > MAX_PORTS:
+            raise ValueError(f"포트가 {MAX_PORTS}개를 넘는다: {total}")
+        return self

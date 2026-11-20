@@ -110,7 +110,12 @@ def nas(tree, helpers):
     def make(**cfg):
         runner = nas_runner(helpers)
         collector = SystemCollector(
-            AgentConfig(node_name="nas01", node_id="nas01-id", **cfg),
+            AgentConfig(
+                node_name="nas01",
+                node_id="nas01-id",
+                docker_socket=f"{tree.root}/run/docker.sock",  # 없다: Docker 가 없는 서버
+                **cfg,
+            ),
             proc_root=tree.proc,
             sys_root=tree.sys,
             etc_root=tree.etc,
@@ -164,6 +169,7 @@ def test_full_report_from_fake_nas(nas):
     assert report.arrays[1].size_bytes == 10000 and report.arrays[1].used_bytes == 3000
     assert [n.name for n in report.nets] == ["eno1"]
     assert report.dirs == [] and report.errors == []
+    assert report.containers is None and report.docker is None, "Docker 가 없는 서버"
 
 
 def test_collect_never_runs_commands_and_computes_rates(nas, tree):
@@ -208,7 +214,7 @@ def test_stalled_fuse_mount_does_not_hold_up_the_report(tree, helpers):
         return helpers.FakeStat(blocks=10, bfree=5, bavail=5)
 
     collector = SystemCollector(
-        AgentConfig(node_name="nas01", smart=False),
+        AgentConfig(node_name="nas01", smart=False, containers=False),
         proc_root=tree.proc,
         sys_root=tree.sys,
         etc_root=tree.etc,

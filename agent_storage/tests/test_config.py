@@ -85,6 +85,9 @@ def test_missing_explicit_file_is_error(tmp_path: Path):
         {"timeout": 10**400},
         {"fake": True},
         {"fake": "degraded"},
+        {"containers_interval": 0},
+        {"docker_df_interval": "nan"},
+        {"docker_socket": "docker.sock"},
     ],
 )
 def test_validation(data):
@@ -134,3 +137,16 @@ def test_wrong_types_in_file_are_value_errors(tmp_path: Path, text, message):
     with pytest.raises(ValueError) as exc:
         load_config(toml, env={})
     assert str(exc.value) == message
+
+
+def test_container_keys(tmp_path: Path):
+    path = tmp_path / "storage-agent.toml"
+    path.write_text(
+        'containers = false\ndocker_socket = "/run/user/1000/docker.sock"\n'
+        "containers_interval = 15\ndocker_df_interval = 600\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(path, env={})
+    assert (cfg.containers, cfg.docker_socket) == (False, "/run/user/1000/docker.sock")
+    assert (cfg.containers_interval, cfg.docker_df_interval) == (15.0, 600.0)
+    assert load_config(None, env={}).containers is True, "기본은 켬"

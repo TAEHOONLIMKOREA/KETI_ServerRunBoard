@@ -152,6 +152,10 @@ smart_interval = 1800.0     # 디스크마다 SMART 를 한 번씩 읽는 주기
 dir_usage_paths = []        # du 로 사용량을 잴 디렉터리. glob 을 쓸 수 있다. 예: ["/data/*"]
 dir_usage_interval = 21600.0   # du 한 바퀴가 끝난 뒤 다음 바퀴까지(초)
 exclude_mounts = []         # 보고하지 않을 마운트 위치 (glob)
+containers = true           # Docker 컨테이너 현황. Docker 소켓이 없으면 건너뛴다
+docker_socket = "/var/run/docker.sock"
+containers_interval = 30.0  # 컨테이너 목록·상태를 읽는 주기(초)
+docker_df_interval = 3600.0 # Docker 디스크 사용량(이미지·볼륨·빌드 캐시)을 잰 뒤 다음까지(초)
 EOF
   )
   chmod 600 "$CONFIG"

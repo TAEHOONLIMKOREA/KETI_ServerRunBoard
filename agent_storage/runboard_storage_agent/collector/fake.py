@@ -11,8 +11,11 @@
 | 디스크 | nvme0n1 (시스템 SSD) + HDD sda~sdg 7개. 모두 SMART 통과 |
 | NIC | eno1 (1 Gbps), enp65s0f0 (10 Gbps) |
 | 디렉터리 | /srv/archive/projects, /tank/data/datasets, /tank/backup/daily (6시간마다 잰 값) |
+| 컨테이너 | minio·nextcloud(app·db)·ftp(포트 범위)·node-exporter(호스트 네트워크)가 돌고, restic-backup(매일 03:00
+            UTC 에 40분)·syncthing(멈춤, 포트를 잡아 둔 채)이 멈춰 있다. nextcloud-db 는 127.0.0.1 에만 연다 |
 
 degraded 면 md0 의 sdc1 이 faulty 로 빠져 degraded 가 되고, sdc 의 SMART 가 failed 다 (재할당·보류 섹터 있음).
+nextcloud-app 이 메모리 부족으로 2분마다 죽고 다시 뜬다 (restarting, 10분에 재시작 5번).
 노드를 여러 개 띄우려면 node_name 만 다르게 하면 된다 (nas01, nas02…). 부팅 ID·IP·시리얼이 이름에서 정해지고
 이름 끝 숫자에 따라 파형과 사용량이 어긋난다. nas01 은 오프셋 0 이다.
 """
@@ -25,10 +28,14 @@ import time
 import uuid
 from collections.abc import Callable
 
+from runboard_common.schemas import LAUNCHER_LABEL, PortBinding
 from runboard_common.storage import (
     ArrayReport,
+    ContainerMount,
+    ContainerReport,
     DirUsage,
     DiskReport,
+    DockerInfo,
     NetReport,
     StorageNodeInfo,
     StorageReport,
@@ -81,6 +88,144 @@ _DIRS = (
     ("/tank/data/datasets", 6_100_000_000_000, 350_000_000_000, 30),
     ("/tank/backup/daily", 2_400_000_000_000, 200_000_000_000, 7),
 )
+
+
+MIB = 2**20
+GB = 10**9
+RESTART_EVERY_S = 120  # degraded 의 nextcloud-app 이 죽는 간격
+BACKUP_AT_S = 3 * 3600  # restic-backup 이 매일 시작하는 때 (UTC 03:00)
+BACKUP_RUN_S = 40 * 60
+
+
+def _ports(spec: str) -> list[PortBinding]:
+    """'0.0.0.0,:: 9000:9000/tcp 21000-21010:21000-21010' 처럼 적은 포트. 주소는 쉼표로 여럿."""
+    addrs, *items = spec.split()
+    out = []
+    for item in items:
+        pair, _, protocol = item.partition("/")
+        host, _, inner = pair.partition(":")
+        h0, _, h1 = host.partition("-")
+        c0 = int(inner.partition("-")[0])
+        for i in range(int(h1 or h0) - int(h0) + 1):
+            for addr in addrs.split(","):
+                out.append(
+                    PortBinding(
+                        host_ip=addr,
+                        host_port=int(h0) + i,
+                        container_port=c0 + i,
+                        protocol=protocol or "tcp",
+                    )
+                )
+    return out
+
+
+def _bind(source: str, destination: str, readonly: bool = False) -> ContainerMount:
+    return ContainerMount(type="bind", source=source, destination=destination, readonly=readonly)
+
+
+def _volume(name: str, destination: str) -> ContainerMount:
+    return ContainerMount(
+        type="volume",
+        name=name,
+        source=f"/var/lib/docker/volumes/{name}/_data",
+        destination=destination,
+    )
+
+
+# 컨테이너. cpu 는 (기준, 폭) 코어 하나 = 100, mem 은 MiB, limit 은 MiB (None = 한도 없음)
+_CONTAINERS: tuple[dict, ...] = (
+    {
+        "name": "minio",
+        "image": "minio/minio:RELEASE.2025-09-07T16-13-09Z",
+        "project": ("minio", "minio"),
+        "network": "minio_default",
+        "health": "healthy",
+        "ports": "0.0.0.0,:: 9000:9000 9001:9001",
+        "mounts": (_bind("/tank/data/minio", "/data"),),
+        "cpu": (6, 4),
+        "mem": 1_300,
+        "limit": None,
+        "policy": "unless-stopped",
+    },
+    {
+        "name": "nextcloud-app",
+        "image": "nextcloud:29-apache",
+        "project": ("nextcloud", "app"),
+        "network": "nextcloud_default",
+        "ports": "0.0.0.0,:: 8080:80",
+        "mounts": (_bind("/tank/data/nextcloud", "/var/www/html"),),
+        "cpu": (12, 8),
+        "mem": 820,
+        "limit": 4_096,
+        "policy": "always",
+    },
+    {
+        "name": "nextcloud-db",
+        "image": "postgres:16",
+        "project": ("nextcloud", "db"),
+        "network": "nextcloud_default",
+        "health": "healthy",
+        "ports": "127.0.0.1 5432:5432",
+        "mounts": (_volume("nextcloud_db", "/var/lib/postgresql/data"),),
+        "cpu": (3, 2),
+        "mem": 410,
+        "limit": 2_048,
+        "policy": "always",
+    },
+    {
+        "name": "ftp",
+        "image": "delfer/alpine-ftp-server:latest",
+        "network": "bridge",
+        "ports": "0.0.0.0 21:21 21000-21010:21000-21010",
+        "mounts": (_bind("/srv/archive/projects", "/ftp/projects", readonly=True),),
+        "cpu": (0.4, 0.3),
+        "mem": 18,
+        "limit": None,
+        "policy": "unless-stopped",
+    },
+    {
+        "name": "node-exporter",
+        "image": "prom/node-exporter:v1.8.2",
+        "network": "host",
+        "mounts": (_bind("/", "/host", readonly=True),),
+        "cpu": (0.6, 0.4),
+        "mem": 24,
+        "limit": None,
+        "policy": "unless-stopped",
+    },
+    {
+        "name": "restic-backup",
+        "image": "restic/restic:0.17.1",
+        "network": "bridge",
+        "launcher": "jihye",
+        "job": "backup",
+        "mounts": (
+            _bind("/tank/backup", "/backup"),
+            _bind("/srv/archive", "/source", readonly=True),
+        ),
+        "cpu": (85, 15),
+        "mem": 640,
+        "limit": None,
+        "policy": "no",
+    },
+    {
+        "name": "syncthing",
+        "image": "syncthing/syncthing:1.27",
+        "network": "bridge",
+        "launcher": "minsu",
+        "stopped": True,
+        "ports": "0.0.0.0 8384:8384 22000:22000/tcp 22000:22000/udp 21027:21027/udp",
+        "mounts": (_bind("/tank/data/sync", "/var/syncthing"),),
+        "policy": "unless-stopped",
+    },
+)
+
+
+def container_id(node_name: str, name: str) -> str:
+    """노드·이름마다 고정된 64자 ID."""
+    a = uuid.uuid5(_NAMESPACE, f"runboard-fake-container:{node_name}:{name}")
+    b = uuid.uuid5(_NAMESPACE, f"runboard-fake-container2:{node_name}:{name}")
+    return a.hex + b.hex
 
 
 def stable_boot_id(node_name: str) -> str:
@@ -146,6 +291,7 @@ class FakeCollector:
     def collect(self) -> StorageReport:
         now = self._clock()
         t = now + self._offset_s
+        containers = [self._container(i, spec, now, t) for i, spec in enumerate(_CONTAINERS)]
         datasets = [
             (name, mount, int(used + growth * _ramp(t, days)))
             for name, mount, used, growth, days in _DATASETS
@@ -172,6 +318,77 @@ class FakeCollector:
             arrays=self._arrays(datasets),
             nets=[self._net(i, row, t) for i, row in enumerate(_NETS)],
             dirs=self._dirs(now),
+            containers=containers,
+            docker=DockerInfo(
+                version="27.3.1",
+                api_version="1.47",
+                images_bytes=18_400_000_000,
+                containers_bytes=2_100_000_000,
+                volumes_bytes=int(41 * GB + 6 * GB * _ramp(t, 30)),
+                build_cache_bytes=3_200_000_000,
+                df_measured_ts=now // 3600 * 3600,
+            ),
+        )
+
+    def _container(self, index: int, spec: dict, now: float, t: float) -> ContainerReport:
+        name = spec["name"]
+        started = _EPOCH - 3 * DAY - self._offset_s + index * 60  # 서버가 켜지고 조금 뒤
+        state, health = "running", spec.get("health")
+        finished = exit_code = None
+        oom = False
+        restarts = 0
+        ports = _ports(spec["ports"]) if spec.get("ports") else []
+        if spec.get("stopped"):
+            state, started = "exited", started - 9 * DAY
+            finished, exit_code = _EPOCH - 2 * DAY - self._offset_s, 0
+        elif name == "restic-backup":
+            day = (now - BACKUP_AT_S) // DAY * DAY + BACKUP_AT_S  # 가장 최근의 03:00
+            started = day
+            if now - day >= BACKUP_RUN_S:
+                state, finished, exit_code = "exited", day + BACKUP_RUN_S, 0
+        elif name == "nextcloud-app" and self.degraded:
+            state, oom = "restarting", True
+            restarts = 3 + int(now % DAY // RESTART_EVERY_S)  # 하루마다 다시 만든 것처럼 줄어든다
+            finished, exit_code = now // RESTART_EVERY_S * RESTART_EVERY_S, 137
+            started = finished - RESTART_EVERY_S + 20
+        running = state == "running"
+        cpu_base, cpu_amp = spec.get("cpu", (0, 0))
+        labels = {}
+        if spec.get("launcher"):
+            labels[LAUNCHER_LABEL] = spec["launcher"]
+            labels["runboard.owner"] = spec["launcher"]
+        if spec.get("job"):
+            labels["runboard.job"] = spec["job"]
+        project, service = spec.get("project", (None, None))
+        phase = index * 0.9
+        return ContainerReport(
+            id=container_id(self.node_name, name),
+            name=name,
+            image=spec["image"],
+            state=state,
+            network_mode=spec["network"],
+            compose_project=project,
+            compose_service=service,
+            labels=labels,
+            ports=ports,
+            health=health if running else None,
+            created_ts=_EPOCH - 40 * DAY - self._offset_s + index * 3_600,
+            started_ts=started,
+            finished_ts=finished,
+            exit_code=exit_code,
+            oom_killed=oom,
+            restart_count=restarts,
+            restart_policy=spec.get("policy"),
+            mounts=list(spec.get("mounts", ())),
+            cpu_pct=round(_wave(t, cpu_base, cpu_amp, 180 + index * 40, phase), 1)
+            if running
+            else None,
+            mem_used_bytes=int(_wave(t, spec["mem"], spec["mem"] * 0.08, 600, phase) * MIB)
+            if running
+            else None,
+            mem_limit_bytes=spec["limit"] * MIB if running and spec.get("limit") else None,
+            read_bps=round(_wave(t, 2e6, 1.5e6, 300, phase), 1) if running else None,
+            write_bps=round(_wave(t, 1e6, 0.8e6, 420, phase), 1) if running else None,
         )
 
     def _volumes(self, t: float, datasets: list[tuple[str, str, int]]) -> list[VolumeReport]:

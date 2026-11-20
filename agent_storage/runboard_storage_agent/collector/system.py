@@ -4,7 +4,9 @@ collect() 는 보고 루프에서 돌며 /proc·/sys 와 로컬 파일시스템�
 도우미 스레드에서 부르고 시간 제한을 둔다). 외부 명령은 워커 스레드(smart·zpool·du)에서 돌고 collect() 는 워커마다
 가장 최근 결과를 쓴다. 명령 하나가 시간 제한의 3배를 넘게 돌고 있으면 (node, smart|zpool, ERROR, "응답 없음") 을
 붙이고 지난 값을 그대로 보낸다.
---once 는 start() 대신 prime() 으로 smart·zpool 을 한 바퀴씩 이 스레드에서 돌고, du 는 돌지 않는다.
+--once 는 start() 대신 prime() 으로 smart·zpool·Docker 목록을 한 바퀴씩 이 스레드에서 돌고, du 와 Docker 디스크
+사용량은 돌지 않는다. Docker 는 collector/containers.py 의 워커 둘(목록, 디스크 사용량)이 읽고, 도는 컨테이너의
+cgroup 은 보고마다 이 루프가 읽는다.
 
 /proc·/sys·/etc 위치, 명령 실행기(runner), statvfs, 시계는 테스트에서 바꿀 수 있다.
 """
@@ -21,6 +23,12 @@ import psutil
 from runboard_common.schemas import ReportError
 from runboard_common.storage import StorageReport
 from runboard_storage_agent import __version__
+from runboard_storage_agent.collector.containers import (
+    ContainerStats,
+    ContainerWorker,
+    DockerClient,
+    DockerDfWorker,
+)
 from runboard_storage_agent.collector.dirs import DuSnapshot, DuWorker
 from runboard_storage_agent.collector.disks import (
     DiskCounters,
@@ -60,7 +68,9 @@ class SystemCollector:
         statvfs: Callable[[str], Any] = os.statvfs,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
+        docker: DockerClient | None = None,
     ) -> None:
+        """docker 는 테스트용 클라이언트다. 주지 않으면 cfg.docker_socket 에 붙는다 (cfg.containers 일 때)."""
         self.cfg = cfg
         self.proc_root = proc_root
         self.sys_root = sys_root
@@ -84,6 +94,22 @@ class SystemCollector:
             if cfg.dir_usage_paths
             else None
         )
+        self.docker: DockerClient | None = None
+        self.containers: ContainerWorker | None = None
+        self.docker_df: DockerDfWorker | None = None
+        if cfg.containers:
+            self.docker = docker or DockerClient(cfg.docker_socket)
+            self.containers = ContainerWorker(
+                self.docker,
+                period=cfg.containers_interval,
+                sys_root=sys_root,
+                proc_root=proc_root,
+                clock=clock,
+            )
+            self.docker_df = DockerDfWorker(
+                self.docker, period=cfg.docker_df_interval, clock=clock, wall_clock=wall_clock
+            )
+        self._container_stats = ContainerStats()
         self.boot_id = read_boot_id(proc_root)
         self._prev_disks: dict[str, tuple[float, DiskCounters]] = {}
         self._prev_nets: dict[str, tuple[float, NetCounters]] = {}
@@ -91,20 +117,25 @@ class SystemCollector:
 
     @property
     def workers(self) -> list[Worker]:
-        return [w for w in (self.smart, self.zpool, self.du) if w is not None]
+        workers = (self.smart, self.zpool, self.du, self.containers, self.docker_df)
+        return [w for w in workers if w is not None]
 
     def start(self) -> None:
         for worker in self.workers:
             worker.start()
 
     def prime(self) -> None:
-        """--once: SMART·zpool 을 한 바퀴씩 지금 돈다. du 는 돌지 않는다."""
+        """--once: SMART·zpool·Docker 목록을 한 바퀴씩 지금 돈다. du 와 Docker 디스크 사용량은 돌지 않는다."""
         self.smart.run_once()
         self.zpool.run_once()
+        if self.containers is not None:
+            self.containers.run_once()
 
     def close(self) -> None:
         for worker in self.workers:
             worker.stop()
+        if self.docker is not None:
+            self.docker.close()
 
     # ------------------------------------------------------------------ 수집
 
@@ -124,6 +155,7 @@ class SystemCollector:
                 errors.append(
                     ReportError(scope="node", item=worker.name, code="ERROR", message=HUNG_MESSAGE)
                 )
+        containers, docker = self._docker(mono, errors)
         return build_report(
             self._node(now),
             volumes=volumes,
@@ -132,7 +164,28 @@ class SystemCollector:
             nets=self._nets(mono),
             dirs=du.dirs,
             errors=errors,
+            containers=containers,
+            docker=docker,
         )
+
+    def _docker(
+        self, mono: float, errors: list[ReportError]
+    ) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
+        """(컨테이너 목록, Docker 정보). Docker 를 읽지 않거나 없으면 (None, None)."""
+        if self.containers is None or self.docker_df is None:
+            return None, None
+        snap = self.containers.snapshot
+        df = self.docker_df.snapshot
+        errors += [*snap.errors, *df.errors]
+        if snap.containers is None:
+            self._container_stats = ContainerStats()  # 다시 읽히면 속도를 처음부터 잰다
+            docker = None
+        else:
+            docker = {"version": snap.version, "api_version": snap.api_version, **df.values}
+        containers = (
+            None if snap.containers is None else self._container_stats.apply(snap.containers, mono)
+        )
+        return containers, docker
 
     def _node(self, now: float) -> dict[str, Any]:
         vm = psutil.virtual_memory()

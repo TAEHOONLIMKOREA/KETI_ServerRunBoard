@@ -6,6 +6,10 @@
 - dir_usage_paths:    du 로 사용량을 잴 디렉터리. glob 을 쓸 수 있다. 비우면 재지 않는다
 - dir_usage_interval: du 한 바퀴가 끝난 뒤 다음 바퀴까지의 간격(초)
 - exclude_mounts:     보고하지 않을 마운트 위치 (fnmatch glob)
+- containers:         Docker 컨테이너 현황을 읽는다 (기본 켬). 소켓이 없으면 조용히 건너뛴다
+- docker_socket:      Docker 소켓 경로
+- containers_interval: 컨테이너 목록·상세를 읽는 주기(초)
+- docker_df_interval: Docker 디스크 사용량(이미지·볼륨·빌드 캐시)을 잰 뒤 다음까지의 간격(초)
 node_name 기본값은 짧은 호스트명(첫 점 앞)이다. node_id 는 재부팅·호스트명 변경 뒤에도 같은 노드로 인식되게 하는
 고정 식별자다. 설치 스크립트가 UUID 를 써 준다.
 """
@@ -39,6 +43,15 @@ ENV_KEYS: dict[str, str] = {
 }
 
 COLLECTORS = ("system", "fake")
+# 0 보다 큰 유한한 초
+_INTERVALS = (
+    "interval",
+    "timeout",
+    "smart_interval",
+    "dir_usage_interval",
+    "containers_interval",
+    "docker_df_interval",
+)
 
 # 보고 스키마(StorageNodeInfo)와 같은 규칙. 시작할 때 걸러야 보고마다 검증 오류가 나지 않는다
 _NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -68,10 +81,14 @@ class AgentConfig:
     dir_usage_paths: tuple[str, ...] = ()
     dir_usage_interval: float = 21600.0
     exclude_mounts: tuple[str, ...] = ()
+    containers: bool = True
+    docker_socket: str = "/var/run/docker.sock"
+    containers_interval: float = 30.0
+    docker_df_interval: float = 3600.0
     fake: FakeOptions = field(default_factory=FakeOptions)
 
     def validate(self) -> None:
-        for name in ("interval", "timeout", "smart_interval", "dir_usage_interval"):
+        for name in _INTERVALS:
             value = getattr(self, name)
             # nan 은 비교가 모두 거짓이라 기다림 없이 돌고, inf 는 Event.wait 에서 OverflowError 다.
             # 유한해도 TIMEOUT_MAX(Linux 에서 약 292년)를 넘으면 Event.wait·socket 시간 제한에서 같은 오류다
@@ -88,6 +105,8 @@ class AgentConfig:
         for path in self.dir_usage_paths:
             if not path.startswith("/"):
                 raise ValueError(f"dir_usage_paths 는 절대 경로여야 한다: {path}")
+        if not self.docker_socket.startswith("/"):
+            raise ValueError(f"docker_socket 은 절대 경로여야 한다: {self.docker_socket}")
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> AgentConfig:
@@ -98,14 +117,15 @@ class AgentConfig:
             raise ValueError(f"fake 는 [fake] 표여야 한다: {fake_raw!r}")
         fake = FakeOptions(degraded=_as_bool(fake_raw.get("degraded", FakeOptions.degraded)))
         kwargs: dict[str, Any] = {"fake": fake}
-        for key in ("server_url", "token", "node_name", "node_id", "collector"):
+        for key in ("server_url", "token", "node_name", "node_id", "collector", "docker_socket"):
             if data.get(key) is not None:
                 kwargs[key] = str(data[key])
-        for key in ("interval", "timeout", "smart_interval", "dir_usage_interval"):
+        for key in _INTERVALS:
             if data.get(key) is not None:
                 kwargs[key] = _as_float(key, data[key])
-        if data.get("smart") is not None:
-            kwargs["smart"] = _as_bool(data["smart"])
+        for key in ("smart", "containers"):
+            if data.get(key) is not None:
+                kwargs[key] = _as_bool(data[key])
         for key in ("dir_usage_paths", "exclude_mounts"):
             if data.get(key) is not None:
                 kwargs[key] = _as_str_tuple(key, data[key])
