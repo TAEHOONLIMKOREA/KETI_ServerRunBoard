@@ -38,7 +38,7 @@ def test_hung_command_does_not_block_the_loop(tree, helpers):
     )
     clock = {"t": 50.0}
     collector = SystemCollector(
-        AgentConfig(node_name="nas01", interval=0.02, smart=False, containers=False),
+        AgentConfig(node_name="nas01", interval=0.02, smart=False, containers=False, ports=False),
         proc_root=tree.proc,
         sys_root=tree.sys,
         etc_root=tree.etc,
@@ -85,7 +85,7 @@ def test_hung_smartctl_reports_no_response_and_keeps_values(tree, helpers):
     )
     clock = {"t": 0.0}
     collector = SystemCollector(
-        AgentConfig(node_name="nas01", smart_interval=0.02, containers=False),
+        AgentConfig(node_name="nas01", smart_interval=0.02, containers=False, ports=False),
         proc_root=tree.proc,
         sys_root=tree.sys,
         etc_root=tree.etc,

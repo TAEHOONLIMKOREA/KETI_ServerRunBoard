@@ -9,6 +9,8 @@ runboard-agent version
 보고 주기는 적응형이다. GPU 가 동작 중이면 active-interval(기본 1초), 모두 놀면 idle-interval(기본 30초).
 규칙은 cadence.py 에 있다. docker-proxy 는 새 컨테이너에 실행한 계정 라벨을 붙이는 Docker 소켓 중계다
 (dockerproxy.py, 설치는 deploy/start-agent.sh).
+포트 현황(컨테이너가 연 포트·호스트가 듣는 포트)은 따로 도는 스레드가 ports_interval 마다 읽고, 새로 읽은 것을 다음에
+보내는 보고 하나에 싣는다 (collector/ports.py). --once 는 먼저 한 번 읽는다.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from typing import Any
 
 from runboard_agent import __version__
 from runboard_agent.cadence import ReportCadence, is_active
-from runboard_agent.collector import make_collector
+from runboard_agent.collector import make_collector, make_ports
 from runboard_agent.config import DEFAULT_CONFIG_PATH, AgentConfig, load_config
 from runboard_agent.dockerproxy import OWNER_LABEL, REAL_SOCKET, DockerProxy, serve
 from runboard_agent.reporter import Reporter
@@ -116,6 +118,12 @@ def run_loop(
 ) -> int:
     """수집은 active_interval 마다, 전송은 cadence 가 정한 때만 한다. print 도 전송과 같은 때 한다."""
     collector = make_collector(cfg)
+    ports = make_ports(cfg)
+    if ports is not None:
+        if once:
+            ports.run_once()
+        else:
+            ports.start()
     reporter = (
         Reporter(cfg.server_url, cfg.token or "", timeout=cfg.timeout, clock=clock)
         if cfg.server_url
@@ -161,11 +169,16 @@ def run_loop(
                 if reporter is not None and not reporter.ready(now):
                     ok = False  # 백오프 중. due 는 유지되므로 백오프가 끝나면 바로 보낸다
                 else:
+                    snap = None
+                    if ports is not None:
+                        report, snap = ports.attach(report)
                     if print_json:
                         print(report.model_dump_json(indent=2), flush=True)
                     ok = reporter.send(report) if reporter else True
                     if ok:
                         cadence.mark_sent(now)
+                        if snap is not None:
+                            ports.delivered(snap)
                 if once:
                     exit_code = 0 if ok else 1
                     break
@@ -174,6 +187,8 @@ def run_loop(
             stop.wait(max(0.0, cfg.active_interval - elapsed))
     finally:
         collector.close()
+        if ports is not None:
+            ports.stop()
         if reporter:
             reporter.close()
     return exit_code

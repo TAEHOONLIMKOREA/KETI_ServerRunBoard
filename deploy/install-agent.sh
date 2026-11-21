@@ -115,6 +115,8 @@ idle_interval = 30.0    # GPU 유휴 시 보고 주기
 idle_grace = 5.0        # 동작이 멈춘 뒤 빠른 주기를 유지하는 시간
 timeout = 5.0
 collector = "nvml"
+ports = true            # Docker 컨테이너가 연 포트와 호스트가 듣는 포트 (서버별 포트 현황)
+ports_interval = 30.0   # 그것을 읽는 주기(초)
 EOF
   chown root:runboard /etc/runboard/agent.toml
   chmod 640 /etc/runboard/agent.toml

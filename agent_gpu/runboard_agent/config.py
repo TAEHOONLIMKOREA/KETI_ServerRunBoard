@@ -8,6 +8,10 @@
 새 이름으로 바꾼 뒤 합치므로 우선순위도 같다 (환경변수 RUNBOARD_INTERVAL 이 파일의 active_interval 을 이긴다).
 한 곳에 둘 다 있으면 active_interval 을 쓴다.
 node_id 는 재부팅·호스트명 변경 뒤에도 같은 노드로 인식되게 하는 고정 식별자다. 설치 스크립트가 UUID 를 써 준다.
+
+포트 현황 (collector/ports.py):
+- ports:          Docker 컨테이너가 연 포트와 호스트가 듣는 포트를 읽는다 (기본 켬)
+- ports_interval: 그것을 읽는 주기(초). 새로 읽은 것은 다음에 보내는 보고에 한 번 싣는다
 """
 
 from __future__ import annotations
@@ -63,12 +67,14 @@ class AgentConfig:
     idle_grace: float = 5.0
     timeout: float = 5.0
     collector: str = "nvml"
+    ports: bool = True
+    ports_interval: float = 30.0
     fake: FakeOptions = field(default_factory=FakeOptions)
 
     def validate(self) -> None:
         # nan 은 비교가 모두 거짓이라 기다림 없이 돌고, inf 는 Event.wait 에서 OverflowError 다.
         # 유한해도 TIMEOUT_MAX(Linux 에서 약 292년)를 넘으면 Event.wait·socket 시간 제한에서 같은 오류다
-        for name in ("active_interval", "idle_interval", "timeout"):
+        for name in ("active_interval", "idle_interval", "timeout", "ports_interval"):
             value = getattr(self, name)
             if not math.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} 은 0 보다 큰 유한한 수여야 한다: {value}")
@@ -106,9 +112,11 @@ class AgentConfig:
         for key in ("server_url", "token", "node_name", "node_id", "collector"):
             if data.get(key) is not None:
                 kwargs[key] = str(data[key])
-        for key in ("active_interval", "idle_interval", "idle_grace", "timeout"):
+        for key in ("active_interval", "idle_interval", "idle_grace", "timeout", "ports_interval"):
             if data.get(key) is not None:
                 kwargs[key] = _as_number(key, data[key])
+        if data.get("ports") is not None:
+            kwargs["ports"] = _as_bool(data["ports"])
         cfg = cls(**kwargs)
         cfg.validate()
         return cfg

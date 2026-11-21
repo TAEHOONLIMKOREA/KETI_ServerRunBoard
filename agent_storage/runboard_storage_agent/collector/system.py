@@ -4,8 +4,8 @@ collect() 는 보고 루프에서 돌며 /proc·/sys 와 로컬 파일시스템�
 도우미 스레드에서 부르고 시간 제한을 둔다). 외부 명령은 워커 스레드(smart·zpool·du)에서 돌고 collect() 는 워커마다
 가장 최근 결과를 쓴다. 명령 하나가 시간 제한의 3배를 넘게 돌고 있으면 (node, smart|zpool, ERROR, "응답 없음") 을
 붙이고 지난 값을 그대로 보낸다.
---once 는 start() 대신 prime() 으로 smart·zpool·Docker 목록을 한 바퀴씩 이 스레드에서 돌고, du 와 Docker 디스크
-사용량은 돌지 않는다. Docker 는 collector/containers.py 의 워커 둘(목록, 디스크 사용량)이 읽고, 도는 컨테이너의
+--once 는 start() 대신 prime() 으로 smart·zpool·Docker 목록·듣는 포트를 한 바퀴씩 이 스레드에서 돌고, du 와
+Docker 디스크 사용량은 돌지 않는다. 듣는 포트는 collector/ports.py 의 워커가 읽는다. Docker 는 collector/containers.py 의 워커 둘(목록, 디스크 사용량)이 읽고, 도는 컨테이너의
 cgroup 은 보고마다 이 루프가 읽는다.
 
 /proc·/sys·/etc 위치, 명령 실행기(runner), statvfs, 시계는 테스트에서 바꿀 수 있다.
@@ -38,6 +38,7 @@ from runboard_storage_agent.collector.disks import (
 )
 from runboard_storage_agent.collector.md import read_md_arrays
 from runboard_storage_agent.collector.nets import NetCounters, net_rates, read_nets
+from runboard_storage_agent.collector.ports import ListenWorker
 from runboard_storage_agent.collector.smart import SmartWorker
 from runboard_storage_agent.collector.volumes import TimedStatvfs, read_volumes
 from runboard_storage_agent.collector.zfs import ZpoolWorker
@@ -110,6 +111,11 @@ class SystemCollector:
                 self.docker, period=cfg.docker_df_interval, clock=clock, wall_clock=wall_clock
             )
         self._container_stats = ContainerStats()
+        self.ports = (
+            ListenWorker(period=cfg.ports_interval, proc_root=proc_root, clock=clock)
+            if cfg.ports
+            else None
+        )
         self.boot_id = read_boot_id(proc_root)
         self._prev_disks: dict[str, tuple[float, DiskCounters]] = {}
         self._prev_nets: dict[str, tuple[float, NetCounters]] = {}
@@ -117,7 +123,7 @@ class SystemCollector:
 
     @property
     def workers(self) -> list[Worker]:
-        workers = (self.smart, self.zpool, self.du, self.containers, self.docker_df)
+        workers = (self.smart, self.zpool, self.du, self.containers, self.docker_df, self.ports)
         return [w for w in workers if w is not None]
 
     def start(self) -> None:
@@ -125,11 +131,13 @@ class SystemCollector:
             worker.start()
 
     def prime(self) -> None:
-        """--once: SMART·zpool·Docker 목록을 한 바퀴씩 지금 돈다. du 와 Docker 디스크 사용량은 돌지 않는다."""
+        """--once: SMART·zpool·Docker 목록·듣는 포트를 한 바퀴씩 지금 돈다. du 와 Docker 디스크 사용량은 돌지 않는다."""
         self.smart.run_once()
         self.zpool.run_once()
         if self.containers is not None:
             self.containers.run_once()
+        if self.ports is not None:
+            self.ports.run_once()
 
     def close(self) -> None:
         for worker in self.workers:
@@ -156,6 +164,10 @@ class SystemCollector:
                     ReportError(scope="node", item=worker.name, code="ERROR", message=HUNG_MESSAGE)
                 )
         containers, docker = self._docker(mono, errors)
+        listen = None
+        if self.ports is not None:
+            errors += self.ports.snapshot.errors
+            listen = self.ports.snapshot.ports
         return build_report(
             self._node(now),
             volumes=volumes,
@@ -166,6 +178,7 @@ class SystemCollector:
             errors=errors,
             containers=containers,
             docker=docker,
+            listen_ports=listen,
         )
 
     def _docker(

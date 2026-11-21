@@ -24,4 +24,17 @@ def make_collector(cfg: AgentConfig) -> Collector:
     raise ValueError(f"알 수 없는 collector: {cfg.collector}")
 
 
-__all__ = ["Collector", "make_collector"]
+def make_ports(cfg: AgentConfig):
+    """포트 현황 워커 (collector/ports.py). ports = false 면 None."""
+    if not cfg.ports:
+        return None
+    from runboard_agent.collector.ports import PortWorker, SystemPortSource
+
+    if cfg.collector == "fake":
+        from runboard_agent.collector.fake import FakePortSource
+
+        return PortWorker(FakePortSource(cfg.node_name), cfg.ports_interval)
+    return PortWorker(SystemPortSource(), cfg.ports_interval)
+
+
+__all__ = ["Collector", "make_collector", "make_ports"]

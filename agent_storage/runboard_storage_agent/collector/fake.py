@@ -16,6 +16,8 @@
 
 degraded 면 md0 의 sdc1 이 faulty 로 빠져 degraded 가 되고, sdc 의 SMART 가 failed 다 (재할당·보류 섹터 있음).
 nextcloud-app 이 메모리 부족으로 2분마다 죽고 다시 뜬다 (restarting, 10분에 재시작 5번).
+듣는 포트는 sshd·rpcbind·nfsd·smbd·systemd-resolved 와, 도는 컨테이너가 연 포트마다 docker-proxy, 호스트 네트워크의
+node-exporter(9100) 다.
 노드를 여러 개 띄우려면 node_name 만 다르게 하면 된다 (nas01, nas02…). 부팅 ID·IP·시리얼이 이름에서 정해지고
 이름 끝 숫자에 따라 파형과 사용량이 어긋난다. nas01 은 오프셋 0 이다.
 """
@@ -28,7 +30,7 @@ import time
 import uuid
 from collections.abc import Callable
 
-from runboard_common.schemas import LAUNCHER_LABEL, PortBinding
+from runboard_common.schemas import LAUNCHER_LABEL, ListenPort, PortBinding
 from runboard_common.storage import (
     ArrayReport,
     ContainerMount,
@@ -221,6 +223,21 @@ _CONTAINERS: tuple[dict, ...] = (
 )
 
 
+# 호스트가 듣는 포트 (주소, 포트, 프로토콜, uid, 계정, PID, 명령어). 커널 nfsd 는 프로세스가 없다
+_HOST_LISTEN = (
+    ("0.0.0.0", 22, "tcp", 0, "root", 1201, "sshd"),
+    ("::", 22, "tcp", 0, "root", 1201, "sshd"),
+    ("0.0.0.0", 111, "tcp", 108, "_rpc", 902, "rpcbind"),
+    ("0.0.0.0", 111, "udp", 108, "_rpc", 902, "rpcbind"),
+    ("0.0.0.0", 139, "tcp", 0, "root", 1544, "smbd"),
+    ("0.0.0.0", 445, "tcp", 0, "root", 1544, "smbd"),
+    ("0.0.0.0", 2049, "tcp", 0, "root", None, None),
+    ("127.0.0.53", 53, "tcp", 101, "systemd-resolve", 780, "systemd-resolve"),
+    ("127.0.0.53", 53, "udp", 101, "systemd-resolve", 780, "systemd-resolve"),
+)
+DOCKER_PROXY_PID = 4100
+
+
 def container_id(node_name: str, name: str) -> str:
     """노드·이름마다 고정된 64자 ID."""
     a = uuid.uuid5(_NAMESPACE, f"runboard-fake-container:{node_name}:{name}")
@@ -328,7 +345,41 @@ class FakeCollector:
                 build_cache_bytes=3_200_000_000,
                 df_measured_ts=now // 3600 * 3600,
             ),
+            listen_ports=self._listen(containers),
         )
+
+    def _listen(self, containers: list[ContainerReport]) -> list[ListenPort]:
+        out = [
+            ListenPort(
+                address=addr, port=port, protocol=proto, uid=uid, user=user, pid=pid, command=cmd
+            )
+            for addr, port, proto, uid, user, pid, cmd in _HOST_LISTEN
+        ]
+        for i, p in enumerate(p for c in containers if c.state == "running" for p in c.ports):
+            out.append(
+                ListenPort(
+                    address=p.host_ip,
+                    port=p.host_port,
+                    protocol="udp" if p.protocol == "udp" else "tcp",
+                    uid=0,
+                    user="root",
+                    pid=DOCKER_PROXY_PID + i,
+                    command="docker-proxy",
+                )
+            )
+        out.append(
+            ListenPort(
+                address="::",
+                port=9100,
+                protocol="tcp",
+                uid=65534,
+                user="nobody",
+                pid=2200,
+                command="node_exporter",
+                container_id=container_id(self.node_name, "node-exporter"),
+            )
+        )
+        return sorted(out, key=lambda lp: (lp.port, lp.protocol, lp.address))
 
     def _container(self, index: int, spec: dict, now: float, t: float) -> ContainerReport:
         name = spec["name"]

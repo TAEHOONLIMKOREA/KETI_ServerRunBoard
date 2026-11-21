@@ -8,6 +8,7 @@
   MAX_CONTAINER_LABELS 개까지, 포트는 보고 전체에서 MAX_PORTS 개까지다. 컨테이너 목록의 JSON 이 CONTAINER_BUDGET
   을 넘으면 그 뒤 컨테이너는 마운트·라벨을 빼고, CONTAINER_HARD_BUDGET 을 넘으면 그 뒤 컨테이너를 뺀다 (보고 본문
   상한 2 MiB 안에 들게)
+- 듣는 포트는 컨테이너 포트를 뺀 나머지 MAX_PORTS 안에서 보낸다 (컨테이너 포트가 먼저다)
 한도 때문에 빼거나 자른 것은 errors 에 (node, limit, NOT_SUPPORTED) 로 남긴다. 노드 상태를 경고로 올리지 않는다.
 """
 
@@ -23,6 +24,7 @@ from runboard_common.schemas import (
     MAX_CONTAINER_PORTS,
     MAX_CONTAINERS,
     MAX_PORTS,
+    ListenPort,
     ReportError,
 )
 from runboard_common.storage import (
@@ -77,6 +79,7 @@ _CONTAINER_CLIP = {
 }
 _MOUNT_CLIP = {"type": 16, "name": 128}
 _DOCKER_CLIP = {"version": 32, "api_version": 16}
+_LISTEN_CLIP = {"address": 64, "user": 32, "command": 64}
 LABEL_KEY_LEN = 128
 LABEL_VALUE_LEN = 256
 CONTAINER_BUDGET = 1024 * 1024
@@ -266,6 +269,34 @@ def _docker(raw: Mapping[str, Any], errors: list[ReportError]) -> DockerInfo | N
         return None
 
 
+def _listen(
+    items: Iterable[Mapping[str, Any]], errors: list[ReportError], ports_left: int
+) -> list[ListenPort]:
+    out: list[ListenPort] = []
+    bad = 0
+    for raw in items:
+        item = {k: _clip(v, _LISTEN_CLIP[k]) if k in _LISTEN_CLIP else v for k, v in raw.items()}
+        try:
+            out.append(ListenPort.model_validate(item))
+        except ValidationError:
+            bad += 1
+    if bad:
+        errors.append(
+            ReportError(
+                scope="node",
+                item="validation",
+                code="ERROR",
+                message=f"듣는 포트 {bad}개가 보고 형식에 맞지 않아 뺐다",
+            )
+        )
+    if len(out) > ports_left:
+        errors.append(
+            limit_error(f"포트가 {MAX_PORTS}개를 넘어 듣는 포트 {len(out) - ports_left}개를 뺐다")
+        )
+        out = out[: max(0, ports_left)]
+    return out
+
+
 def _clip_error(error: ReportError) -> ReportError:
     if error.message is None or len(error.message) <= MESSAGE_LEN:
         return error
@@ -283,10 +314,11 @@ def build_report(
     errors: Iterable[ReportError] = (),
     containers: Iterable[Mapping[str, Any]] | None = None,
     docker: Mapping[str, Any] | None = None,
+    listen_ports: Iterable[Mapping[str, Any]] | None = None,
 ) -> StorageReport:
     """dict 로 모은 값을 항목별로 검증해 보고를 만든다. node 가 검증에 걸리면 ValidationError (보낼 수 없다).
 
-    containers·docker 가 None 이면 보고에서도 None (수집하지 않음)이다.
+    containers·docker·listen_ports 가 None 이면 보고에서도 None (수집하지 않음)이다.
     """
     out_errors = list(errors)
     lists: dict[str, list[Any]] = {}
@@ -304,10 +336,14 @@ def build_report(
             models = models[:cap]
         lists[kind] = models
     extra: dict[str, Any] = {}
+    ports_left = MAX_PORTS
     if containers is not None:
-        extra["containers"] = _containers(containers, out_errors, MAX_PORTS)
+        extra["containers"] = _containers(containers, out_errors, ports_left)
+        ports_left -= sum(len(c.ports) for c in extra["containers"])
     if docker is not None:
         extra["docker"] = _docker(docker, out_errors)
+    if listen_ports is not None:
+        extra["listen_ports"] = _listen(listen_ports, out_errors, ports_left)
     cap = MAX_ITEMS["errors"]
     if len(out_errors) > cap:
         total = len(out_errors)

@@ -6,8 +6,8 @@
 속도(…_bps, …_iops)는 직전 수집과의 차이를 그 사이 시간으로 나눈 값이다. 첫 수집에는 비교할 값이 없어 None 이다.
 목록 길이는 MAX_ITEMS 까지다. 에이전트는 넘치는 항목을 잘라 내고 errors 에 (node, limit) 를 남긴다.
 
-containers·docker 는 나중에 더한 선택 필드다. None 은 수집하지 않음(옛 에이전트, 설정으로 끔, Docker 소켓 없음,
-Docker 가 응답하지 않음), 빈 목록은 컨테이너가 없음이다. 컨테이너 포트의 합은 MAX_PORTS 까지다.
+containers·docker·listen_ports 는 나중에 더한 선택 필드다. None 은 수집하지 않음(옛 에이전트, 설정으로 끔, Docker
+소켓 없음, Docker 가 응답하지 않음), 빈 목록은 없음이다. 컨테이너 포트와 듣는 포트의 합은 MAX_PORTS 까지다.
 """
 
 from __future__ import annotations
@@ -16,7 +16,14 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from runboard_common.schemas import MAX_CONTAINERS, MAX_PORTS, ContainerBrief, ReportError
+from runboard_common.schemas import (
+    MAX_CONTAINERS,
+    MAX_PORTS,
+    ContainerBrief,
+    ListenPort,
+    ReportError,
+    count_ports,
+)
 
 STORAGE_SCHEMA_VERSION = 1
 
@@ -252,10 +259,15 @@ class StorageReport(BaseModel):
         description="Docker 컨테이너 전부 (멈춘 것 포함). None = 수집하지 않음, [] = 컨테이너 없음",
     )
     docker: DockerInfo | None = Field(default=None, description="None = Docker 를 읽지 않음")
+    listen_ports: list[ListenPort] | None = Field(
+        default=None,
+        max_length=MAX_PORTS,
+        description="호스트가 듣는 포트 (ports_interval 마다 읽은 가장 최근 것). None = 읽지 않음",
+    )
 
     @model_validator(mode="after")
     def _port_total(self) -> StorageReport:
-        total = sum(len(c.ports) for c in self.containers or ())
+        total = count_ports(self.containers, self.listen_ports)
         if total > MAX_PORTS:
             raise ValueError(f"포트가 {MAX_PORTS}개를 넘는다: {total}")
         return self

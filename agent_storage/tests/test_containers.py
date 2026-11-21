@@ -534,3 +534,79 @@ def test_fake_collector_containers():
     later = FakeCollector("nas01", degraded=True, clock=lambda: 1_760_600_600.0).collect()
     again = next(c for c in later.containers if c.name == "nextcloud-app")
     assert again.restart_count - app.restart_count == 5, "10분에 다섯 번"
+
+
+# ---------------------------------------------------------------------- 듣는 포트 (collector/ports.py)
+
+TCP = (
+    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+    "   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1111 1\n"
+)
+
+
+def test_listen_worker_and_report(tree):
+    from runboard_storage_agent.collector.ports import ListenWorker
+
+    worker = ListenWorker(period=30, proc_root=tree.proc, resolve=False)
+    assert worker.snapshot.ports is None, "첫 바퀴 전에는 읽지 않음"
+    worker.run_once()
+    assert worker.snapshot.ports == () and worker.snapshot.errors[0].item == "ports", (
+        "/proc/net/tcp 가 없으면 오류"
+    )
+    tree.write("proc/net/tcp", TCP)
+    tree.write("proc/net/udp", TCP.splitlines()[0] + "\n")
+    worker.run_once()
+    assert [(p["address"], p["port"]) for p in worker.snapshot.ports] == [("0.0.0.0", 22)]
+    assert worker.snapshot.errors == ()
+
+
+def test_system_collector_sends_listen_ports(tree, helpers):
+    tree.write("proc/net/tcp", TCP)
+    tree.write("proc/net/udp", TCP.splitlines()[0] + "\n")
+    collector = SystemCollector(
+        AgentConfig(node_name="nas01", smart=False, containers=False),
+        proc_root=tree.proc,
+        sys_root=tree.sys,
+        etc_root=tree.etc,
+        runner=helpers.CannedRunner({}),
+        statvfs=lambda path: helpers.FakeStat(blocks=10, bfree=5, bavail=5),
+    )
+    assert collector.collect().listen_ports is None, "첫 바퀴 전"
+    collector.prime()
+    report = collector.collect()
+    assert [(p.address, p.port, p.protocol) for p in report.listen_ports] == [
+        ("0.0.0.0", 22, "tcp")
+    ]
+    off = SystemCollector(
+        AgentConfig(node_name="nas01", smart=False, containers=False, ports=False),
+        proc_root=tree.proc,
+        sys_root=tree.sys,
+        etc_root=tree.etc,
+    )
+    assert off.ports is None and off.collect().listen_ports is None
+
+
+def test_limits_listen_ports_take_what_containers_leave():
+    port = {"host_ip": "0.0.0.0", "host_port": 1, "container_port": 1, "protocol": "tcp"}
+    items = [_container(i, ports=[port] * 200) for i in range(10)]  # 2000 개
+    listen = [{"address": "0.0.0.0", "port": 1 + i, "protocol": "tcp"} for i in range(60)]
+    listen.append({"address": "0.0.0.0", "port": 0, "protocol": "tcp"})  # 형식에 맞지 않는다
+    report = build_report(NODE, containers=items, listen_ports=listen)
+    assert len(report.listen_ports) == MAX_PORTS - 2000
+    assert any("듣는 포트 12개를 뺐다" in e.message for e in report.errors)
+    assert any("듣는 포트 1개가 보고 형식에 맞지 않아" in e.message for e in report.errors)
+    assert build_report(NODE, listen_ports=[]).listen_ports == []
+
+
+def test_fake_listen_ports_follow_running_containers():
+    ok = FakeCollector("nas01", clock=lambda: 1_760_600_000.0).collect()
+    by_port = {(lp.address, lp.port, lp.protocol): lp for lp in ok.listen_ports}
+    assert by_port["0.0.0.0", 8080, "tcp"].command == "docker-proxy"
+    assert ("0.0.0.0", 8384, "tcp") not in by_port, "멈춘 syncthing 의 포트는 아무도 듣지 않는다"
+    exporter = by_port["::", 9100, "tcp"]
+    node_exporter = next(c for c in ok.containers if c.name == "node-exporter")
+    assert exporter.container_id == node_exporter.id, "호스트 네트워크 컨테이너의 프로세스"
+    bad = FakeCollector("nas01", degraded=True, clock=lambda: 1_760_600_000.0).collect()
+    assert ("0.0.0.0", 8080, "tcp") not in {
+        (lp.address, lp.port, lp.protocol) for lp in bad.listen_ports
+    }, "재시작 중인 컨테이너는 포트를 듣지 않는다"

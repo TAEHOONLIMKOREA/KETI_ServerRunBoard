@@ -156,6 +156,8 @@ containers = true           # Docker 컨테이너 현황. Docker 소켓이 없�
 docker_socket = "/var/run/docker.sock"
 containers_interval = 30.0  # 컨테이너 목록·상태를 읽는 주기(초)
 docker_df_interval = 3600.0 # Docker 디스크 사용량(이미지·볼륨·빌드 캐시)을 잰 뒤 다음까지(초)
+ports = true                # 호스트가 듣는 포트 (서버별 포트 현황)
+ports_interval = 30.0       # 듣는 포트를 읽는 주기(초)
 EOF
   )
   chmod 600 "$CONFIG"

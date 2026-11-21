@@ -419,3 +419,27 @@ def test_install_agent_checks_the_sparse_checkout_first(tmp_path):
     shutil.rmtree(src / "agent_gpu")
     (src / ".git" / "info" / "sparse-checkout").unlink()
     assert check().stdout == "통과\n", "sparse 가 아니면 다음 검사(레포 경로)가 맡는다"
+
+
+def test_agent_toml_template_is_what_the_agent_reads(tmp_path):
+    """처음 설치 때 쓰는 agent.toml 틀을 그대로 펼쳐 에이전트의 load_config 로 읽는다."""
+    from runboard_agent.config import load_config
+
+    lines = (DEPLOY / "install-agent.sh").read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.endswith("agent.toml <<EOF")) + 1
+    body = "\n".join(lines[start : lines.index("EOF", start)])
+    render = f"SERVER=http://10.0.3.54:55400\nTOKEN=tok\nNODE=gpu07\ncat <<EOF\n{body}\nEOF\n"
+    out = subprocess.run(
+        [BASH, "-c", render],
+        env={"PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        encoding="utf-8",
+        timeout=30,
+        check=True,
+    ).stdout
+    path = tmp_path / "agent.toml"
+    path.write_text(out, encoding="utf-8")
+    cfg = load_config(path=path, env={})
+    assert (cfg.server_url, cfg.token, cfg.node_name) == ("http://10.0.3.54:55400", "tok", "gpu07")
+    assert (cfg.active_interval, cfg.idle_interval, cfg.collector) == (1.0, 30.0, "nvml")
+    assert (cfg.ports, cfg.ports_interval) == (True, 30.0)

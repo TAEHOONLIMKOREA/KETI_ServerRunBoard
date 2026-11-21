@@ -14,6 +14,14 @@
 
 gpu_count 가 8 보다 작으면 앞에서부터 그만큼만 만든다.
 
+포트 현황(FakePortSource): taehoon_torch(TensorBoard 6006), vllm-qwen(8000), triton-bench(8001-8003 → 8000-8002 범위,
+jihye), redis-cache(127.0.0.1 에만), minsu_lab(멈춤, 8888 을 잡아 둔 채), dcgm-exporter(호스트 네트워크, 9400),
+label-studio(8080, minsu), monitoring-grafana-1(3000, compose monitoring) 과 호스트의 sshd·systemd-resolved·
+ollama(127.0.0.1:11434)·minsu 가 직접 띄운 jupyter(8890). 노드 번호(이름 끝 숫자, 없으면 1)마다 있는 컨테이너가 다르다:
+1 은 label-studio·grafana 를 뺀 전부, 2 는 vllm-qwen·triton-bench·minsu_lab·jupyter 대신 label-studio, 3 은
+triton-bench·redis-cache·minsu_lab·jupyter 대신 grafana. GPU 에이전트는 비root 라 듣는 프로세스를 모르므로 PID·이름
+없이 계정만 있다.
+
 노드를 여러 개 띄우려면 node_name 만 다르게 하면 된다. GPU UUID·부팅 ID·IP 는 노드 이름에서
 결정적으로 만들어 서로 겹치지 않고, 이름 끝 숫자(fake01, fake02, ...)에 따라 churn 주기와
 사용률 파형이 어긋나게 돌아간다. fake01 은 오프셋 0 이라 단일 노드일 때와 같다.
@@ -79,6 +87,164 @@ def node_offset_s(node_name: str) -> int:
 def _wave(now: float, base: int, amp: int, period: float, phase: float = 0.0) -> int:
     value = base + amp * math.sin(2 * math.pi * now / period + phase)
     return max(0, min(100, round(value)))
+
+
+# 컨테이너: (이름, 이미지, 상태, 네트워크, 포트 "주소들 호스트[-끝]:안[-끝][/udp]…", 라벨, 있는 노드 번호 (None = 모두))
+_PORT_CONTAINERS = (
+    (
+        "taehoon_torch",
+        "pytorch/pytorch:2.4.0-cuda12.4-cudnn9-devel",
+        "running",
+        "bridge",
+        "0.0.0.0,:: 6006:6006",
+        {"runboard.owner": "taehoon", "runboard.project": "pbf-defect"},
+        None,
+    ),
+    ("stoic_lovelace", "nvcr.io/nvidia/pytorch:24.05-py3", "running", "bridge", "", {}, None),
+    (
+        "vllm-qwen",
+        "vllm/vllm-openai:v0.6.3",
+        "running",
+        "bridge",
+        "0.0.0.0,:: 8000:8000",
+        {},
+        {1, 3},
+    ),
+    (
+        "triton-bench",
+        "nvcr.io/nvidia/tritonserver:24.05-py3",
+        "running",
+        "bridge",
+        "0.0.0.0 8001-8003:8000-8002",
+        {"runboard.launcher": "jihye", "runboard.owner": "jihye"},
+        {1},
+    ),
+    ("redis-cache", "redis:7", "running", "bridge", "127.0.0.1 6379:6379", {}, {1, 2}),
+    (
+        "minsu_lab",
+        "jupyter/scipy-notebook:2024-05-27",
+        "exited",
+        "bridge",
+        "0.0.0.0 8888:8888",
+        {"runboard.launcher": "minsu", "runboard.owner": "minsu"},
+        {1},
+    ),
+    (
+        "label-studio",
+        "heartexlabs/label-studio:1.13.1",
+        "running",
+        "bridge",
+        "0.0.0.0,:: 8080:8080",
+        {"runboard.launcher": "minsu", "runboard.owner": "minsu"},
+        {2},
+    ),
+    (
+        "monitoring-grafana-1",
+        "grafana/grafana:11.2.0",
+        "running",
+        "monitoring_default",
+        "0.0.0.0,:: 3000:3000",
+        {},
+        {3},
+    ),
+    (
+        "dcgm-exporter",
+        "nvcr.io/nvidia/k8s/dcgm-exporter:3.3.5-3.4.1-ubuntu22.04",
+        "running",
+        "host",
+        "",
+        {},
+        None,
+    ),
+)
+# compose 로 띄운 컨테이너의 (프로젝트, 서비스)
+_COMPOSE = {"monitoring-grafana-1": ("monitoring", "grafana")}
+# 호스트가 듣는 포트: (주소, 포트, 프로토콜, uid, 계정, 있는 노드 번호 (None = 모두))
+_PORT_HOST = (
+    ("0.0.0.0", 22, "tcp", 0, "root", None),
+    ("::", 22, "tcp", 0, "root", None),
+    ("127.0.0.53", 53, "tcp", 101, "systemd-resolve", None),
+    ("127.0.0.53", 53, "udp", 101, "systemd-resolve", None),
+    ("0.0.0.0", 8890, "tcp", 1002, "minsu", {1}),
+    ("0.0.0.0", 9400, "tcp", 0, "root", None),  # dcgm-exporter (호스트 네트워크)
+    ("::", 9400, "tcp", 0, "root", None),
+    ("127.0.0.1", 11434, "tcp", 998, "ollama", None),
+)
+
+
+def _fake_bindings(spec: str) -> list[dict]:
+    if not spec:
+        return []
+    addrs, *items = spec.split()
+    out = []
+    for item in items:
+        pair, _, protocol = item.partition("/")
+        host, _, inner = pair.partition(":")
+        h0, _, h1 = host.partition("-")
+        c0 = int(inner.partition("-")[0])
+        for i in range(int(h1 or h0) - int(h0) + 1):
+            for addr in addrs.split(","):
+                out.append(
+                    {
+                        "host_ip": addr,
+                        "host_port": int(h0) + i,
+                        "container_port": c0 + i,
+                        "protocol": protocol or "tcp",
+                    }
+                )
+    return out
+
+
+class FakePortSource:
+    """가짜 포트 현황. 노드 이름만 다르면 컨테이너 ID 가 달라진다. 도는 컨테이너의 포트마다 docker-proxy(root) 가 듣는다."""
+
+    def __init__(self, node_name: str) -> None:
+        self.node_name = node_name
+        self.number = _node_number(node_name) or 1
+
+    def _id(self, name: str) -> str:
+        a = uuid.uuid5(_NAMESPACE, f"runboard-fake-port:{self.node_name}:{name}")
+        b = uuid.uuid5(_NAMESPACE, f"runboard-fake-port2:{self.node_name}:{name}")
+        return a.hex + b.hex
+
+    def __call__(self):
+        containers = []
+        listen = [
+            {"address": a, "port": p, "protocol": proto, "uid": uid, "user": user}
+            for a, p, proto, uid, user, nodes in _PORT_HOST
+            if nodes is None or self.number in nodes
+        ]
+        for name, image, state, network, spec, labels, nodes in _PORT_CONTAINERS:
+            if nodes is not None and self.number not in nodes:
+                continue
+            ports = _fake_bindings(spec)
+            project, service = _COMPOSE.get(name, (None, None))
+            containers.append(
+                {
+                    "id": self._id(name),
+                    "name": name,
+                    "image": image,
+                    "state": state,
+                    "network_mode": network,
+                    "compose_project": project,
+                    "compose_service": service,
+                    "labels": dict(labels),
+                    "ports": ports,
+                }
+            )
+            if state == "running":
+                listen += [
+                    {
+                        "address": b["host_ip"],
+                        "port": b["host_port"],
+                        "protocol": b["protocol"],
+                        "uid": 0,
+                        "user": "root",
+                    }
+                    for b in ports
+                ]
+        listen.sort(key=lambda lp: (lp["port"], lp["protocol"], lp["address"]))
+        return containers, listen, []
 
 
 class FakeCollector:

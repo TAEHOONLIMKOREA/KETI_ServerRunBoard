@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 SCHEMA_VERSION = 1
 
@@ -85,6 +85,36 @@ class ContainerBrief(BaseModel):
         description="runboard. 으로 시작하는 라벨만",
     )
     ports: list[PortBinding] = Field(default_factory=list, max_length=MAX_CONTAINER_PORTS)
+
+
+class ListenPort(BaseModel):
+    """호스트가 듣는 소켓 하나 (/proc/net/tcp·tcp6 의 LISTEN, udp·udp6 의 상대 없는 소켓). ss -tuln 과 같다.
+
+    pid·command·container_id 는 root 로 도는 에이전트(스토리지)만 채운다. 비root(GPU 에이전트)는 다른 계정의
+    프로세스를 읽지 못해 계정까지만 보낸다.
+    """
+
+    address: str = Field(max_length=64, description="묶인 주소. 0.0.0.0·:: 는 모든 주소")
+    port: int = Field(ge=1, le=65535)
+    protocol: Literal["tcp", "udp"]
+    uid: int | None = Field(default=None, ge=0, description="소켓을 연 계정의 uid")
+    user: str | None = Field(default=None, max_length=32, description="그 uid 의 계정 이름")
+    pid: int | None = Field(default=None, ge=1, description="듣는 프로세스")
+    command: str | None = Field(
+        default=None,
+        max_length=64,
+        description="그 프로세스의 이름 (/proc/<pid>/comm. 인자는 없다)",
+    )
+    container_id: str | None = Field(
+        default=None,
+        min_length=12,
+        max_length=64,
+        description="그 프로세스가 속한 컨테이너 (호스트 네트워크 컨테이너)",
+    )
+
+
+def count_ports(containers: list[ContainerBrief] | None, listen: list[ListenPort] | None) -> int:
+    return sum(len(c.ports) for c in containers or ()) + len(listen or ())
 
 
 class ProcessReport(BaseModel):
@@ -161,3 +191,21 @@ class NodeReport(BaseModel):
     node: NodeInfo
     gpus: list[GpuReport] = Field(default_factory=list)
     errors: list[ReportError] = Field(default_factory=list)
+    containers: list[ContainerBrief] | None = Field(
+        default=None,
+        max_length=MAX_CONTAINERS,
+        description="Docker 컨테이너 전부 (포트 현황). 에이전트가 ports_interval 마다 새로 읽은 보고에만 싣는다. "
+        "None = 이번 보고에서 읽지 않음 (listen_ports 가 있으면 Docker 를 읽지 못함), [] = 컨테이너 없음",
+    )
+    listen_ports: list[ListenPort] | None = Field(
+        default=None,
+        max_length=MAX_PORTS,
+        description="호스트가 듣는 포트. containers 와 같은 때 싣는다. None = 이번 보고에서 읽지 않음",
+    )
+
+    @model_validator(mode="after")
+    def _port_total(self) -> NodeReport:
+        total = count_ports(self.containers, self.listen_ports)
+        if total > MAX_PORTS:
+            raise ValueError(f"포트가 {MAX_PORTS}개를 넘는다: {total}")
+        return self

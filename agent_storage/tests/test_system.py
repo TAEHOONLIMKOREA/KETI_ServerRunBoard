@@ -114,6 +114,7 @@ def nas(tree, helpers):
                 node_name="nas01",
                 node_id="nas01-id",
                 docker_socket=f"{tree.root}/run/docker.sock",  # 없다: Docker 가 없는 서버
+                ports=False,  # 듣는 포트는 test_containers 에서 본다
                 **cfg,
             ),
             proc_root=tree.proc,
@@ -214,7 +215,7 @@ def test_stalled_fuse_mount_does_not_hold_up_the_report(tree, helpers):
         return helpers.FakeStat(blocks=10, bfree=5, bavail=5)
 
     collector = SystemCollector(
-        AgentConfig(node_name="nas01", smart=False, containers=False),
+        AgentConfig(node_name="nas01", smart=False, containers=False, ports=False),
         proc_root=tree.proc,
         sys_root=tree.sys,
         etc_root=tree.etc,

@@ -347,3 +347,4 @@ def test_config_template_is_what_the_agent_reads(tmp_path, smart):
     assert cfg.dir_usage_paths == () and cfg.exclude_mounts == ()
     assert (cfg.containers, cfg.docker_socket) == (True, "/var/run/docker.sock")
     assert (cfg.containers_interval, cfg.docker_df_interval) == (30.0, 3600.0)
+    assert (cfg.ports, cfg.ports_interval) == (True, 30.0)

@@ -10,6 +10,8 @@
 - docker_socket:      Docker 소켓 경로
 - containers_interval: 컨테이너 목록·상세를 읽는 주기(초)
 - docker_df_interval: Docker 디스크 사용량(이미지·볼륨·빌드 캐시)을 잰 뒤 다음까지의 간격(초)
+- ports:              호스트가 듣는 포트를 읽는다 (기본 켬. 서버별 포트 현황)
+- ports_interval:     듣는 포트를 읽는 주기(초)
 node_name 기본값은 짧은 호스트명(첫 점 앞)이다. node_id 는 재부팅·호스트명 변경 뒤에도 같은 노드로 인식되게 하는
 고정 식별자다. 설치 스크립트가 UUID 를 써 준다.
 """
@@ -51,6 +53,7 @@ _INTERVALS = (
     "dir_usage_interval",
     "containers_interval",
     "docker_df_interval",
+    "ports_interval",
 )
 
 # 보고 스키마(StorageNodeInfo)와 같은 규칙. 시작할 때 걸러야 보고마다 검증 오류가 나지 않는다
@@ -85,6 +88,8 @@ class AgentConfig:
     docker_socket: str = "/var/run/docker.sock"
     containers_interval: float = 30.0
     docker_df_interval: float = 3600.0
+    ports: bool = True
+    ports_interval: float = 30.0
     fake: FakeOptions = field(default_factory=FakeOptions)
 
     def validate(self) -> None:
@@ -123,7 +128,7 @@ class AgentConfig:
         for key in _INTERVALS:
             if data.get(key) is not None:
                 kwargs[key] = _as_float(key, data[key])
-        for key in ("smart", "containers"):
+        for key in ("smart", "containers", "ports"):
             if data.get(key) is not None:
                 kwargs[key] = _as_bool(data[key])
         for key in ("dir_usage_paths", "exclude_mounts"):
