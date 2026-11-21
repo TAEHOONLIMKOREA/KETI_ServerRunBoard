@@ -6,6 +6,7 @@ import { HistoryHead, useHistoryRange } from "../components/HistoryChart";
 import { ConnDot } from "../components/NodeCard";
 import { ErrorBox, Loading } from "../components/Status";
 import { StorageCharts } from "../components/StorageCharts";
+import { PortSection } from "../components/PortTable";
 import { ContainerSection } from "../components/StorageContainers";
 import { TerminalLink } from "../components/TerminalLink";
 import {
@@ -479,6 +480,7 @@ export default function StorageDetail() {
       {(n.container_summary !== null || n.watched_missing.length > 0) && (
         <ContainerSection node={n} isAdmin={me?.role === "admin"} />
       )}
+      <PortSection ports={n.ports} readTs={n.ports_read_ts} now={n.last_measured_ts} />
       {n.errors.length > 0 && (
         <>
           <h2>수집 오류</h2>

@@ -105,6 +105,7 @@ function Footer({ node }: { node: StorageNode }) {
       {temps.length > 0 && <span>최고 온도 {Math.max(...temps)}°C</span>}
       <span className={badCls}>이상 {bad.length}</span>
       <Containers node={node} />
+      {node.port_count !== null && <span title="지금 밖에 연 포트 수 (포트 메뉴에서 본다)">포트 {node.port_count}</span>}
       <span>읽기 {fmtRate(node.read_bps)}</span>
       <span>쓰기 {fmtRate(node.write_bps)}</span>
       <span>수신 {fmtRate(node.rx_bps)}</span>

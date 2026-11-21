@@ -82,9 +82,59 @@ export interface Node {
   free_gpu_count: number;
   gpus: Gpu[];
   access: AccessLevel; // 이 노드에 대한 내 수준. 터미널 버튼은 use 일 때만
+  port_count: number | null; // 지금 밖에 연 포트 수. null 이면 포트를 읽지 않는 노드
+  ports_read_ts: number | null; // 포트를 마지막으로 읽은 시각
+  ports: PortRow[] | null; // 노드 상세에서만
+  ports_errors: ReportError[]; // Docker·듣는 포트를 읽다 난 오류 (노드 상세에서만)
 }
 
 export type NodeKind = "gpu" | "storage";
+
+// 서버별 포트 현황 (/api/v1/ports, 노드 상세의 ports). server/runboard_server/ports.py 와 맞춘다.
+
+/** 포트 표의 한 줄. 같은 포트의 IPv4·IPv6 와 이어진 번호는 화면이 묶는다 (ports.ts). */
+export interface PortRow {
+  address: string; // 묶인 주소. 0.0.0.0·:: 는 모든 주소
+  port: number; // 호스트 포트
+  protocol: string;
+  scope: "external" | "local"; // external: 그 서버가 있는 망에서 닿는다, local: 그 서버 안에서만
+  source: "container" | "host"; // 컨테이너가 연 포트 / 컨테이너가 아닌 프로세스가 듣는 포트
+  stopped: boolean; // 멈춘 컨테이너가 잡아 둔 포트 (지금은 닫혀 있다)
+  container_id: string | null;
+  container_name: string | null;
+  image: string | null;
+  state: string | null;
+  container_port: number | null;
+  network_mode: string | null;
+  compose_project: string | null;
+  compose_service: string | null;
+  launcher: string | null;
+  owner: string | null;
+  owner_display: string | null;
+  owner_source: "label" | "launcher" | "container_rule" | "service" | "account" | "none";
+  user: string | null; // 듣는 프로세스의 계정
+  pid: number | null;
+  command: string | null; // 듣는 프로세스의 이름
+}
+
+export interface PortNode {
+  kind: NodeKind;
+  key: string;
+  display_name: string;
+  hostname: string;
+  ip: string | null;
+  conn_status: ConnStatus;
+  collected: boolean; // 포트 스냅숏이 있는가. 없으면 옛 에이전트이거나 아직 읽지 않았다
+  read_ts: number | null;
+  errors: ReportError[];
+  port_count: number;
+  ports: PortRow[];
+}
+
+export interface PortsOut {
+  generated_ts: number;
+  nodes: PortNode[]; // GPU 노드(대시보드 순서) 다음에 스토리지 노드
+}
 
 /** 노드에 대한 내 수준 (server/runboard_server/access.py). view 는 보기만, use 는 터미널도 연다. */
 export type AccessLevel = "view" | "use";
@@ -545,6 +595,9 @@ export interface StorageNode {
   containers: StorageContainer[] | null; // 노드 상세에서만. 개요에서는 null
   watched_missing: string[]; // 감시 대상인데 목록에 없는 이름 (노드 상세에서만)
   docker: DockerInfo | null;
+  port_count: number | null; // 지금 밖에 연 포트 수. null 이면 포트를 읽지 않는 노드
+  ports_read_ts: number | null;
+  ports: PortRow[] | null; // 노드 상세에서만
   access: AccessLevel; // 이 노드에 대한 내 수준. 터미널 버튼은 use 일 때만
 }
 

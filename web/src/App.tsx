@@ -9,6 +9,7 @@ import Dashboard from "./pages/Dashboard";
 import Gpus from "./pages/Gpus";
 import Login from "./pages/Login";
 import NodeDetail from "./pages/NodeDetail";
+import Ports from "./pages/Ports";
 import Storage from "./pages/Storage";
 import StorageDetail from "./pages/StorageDetail";
 import UserDetail from "./pages/UserDetail";
@@ -34,6 +35,7 @@ export default function App() {
           <Route path="/workloads/:id" element={<WorkloadDetail />} />
           <Route path="/storage" element={<Storage />} />
           <Route path="/storage/:key" element={<StorageDetail />} />
+          <Route path="/ports" element={<Ports />} />
           <Route
             path="/manual"
             element={

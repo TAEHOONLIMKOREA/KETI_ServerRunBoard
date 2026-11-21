@@ -3,6 +3,7 @@ import { useNode, useNodeHistory, useWorkloads } from "../api";
 import { Badges } from "../components/Badges";
 import { HistoryCharts, HistoryHead, useHistoryRange } from "../components/HistoryChart";
 import { ConnDot } from "../components/NodeCard";
+import { PortSection } from "../components/PortTable";
 import { ErrorBox, Loading } from "../components/Status";
 import { WorkloadTable } from "../components/Tables";
 import { TerminalLink } from "../components/TerminalLink";
@@ -163,6 +164,8 @@ export default function NodeDetail() {
       ) : (
         <WorkloadTable workloads={workloads.data?.workloads ?? []} showNode={false} />
       )}
+
+      <PortSection ports={n.ports} readTs={n.ports_read_ts} now={n.last_measured_ts} errors={n.ports_errors} />
 
       <HistorySection key={n.key} nodeKey={n.key} />
     </>

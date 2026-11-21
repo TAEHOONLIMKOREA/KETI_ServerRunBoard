@@ -7,6 +7,7 @@ import { NoticeBanner } from "./Notices";
 const MENU = [
   { to: "/", label: "GPU 서버", section: "gpu" },
   { to: "/storage", label: "스토리지", section: "storage" },
+  { to: "/ports", label: "포트", section: "ports" },
   { to: "/manual", label: "메뉴얼", section: "manual" },
   { to: "/admin", label: "관리", section: "admin" },
 ] as const;
@@ -17,9 +18,10 @@ function under(pathname: string, base: string): boolean {
   return pathname === base || pathname.startsWith(`${base}/`);
 }
 
-/** 스토리지·메뉴얼·관리·내 정보가 아닌 화면(GPU 대시보드, 전체 GPU 표, 노드·사용자·작업 상세, 없는 주소)은 모두 GPU 서버 메뉴다. */
+/** 스토리지·포트·메뉴얼·관리·내 정보가 아닌 화면(GPU 대시보드, 전체 GPU 표, 노드·사용자·작업 상세, 없는 주소)은 모두 GPU 서버 메뉴다. */
 function sectionOf(pathname: string): Section {
   if (under(pathname, "/storage")) return "storage";
+  if (under(pathname, "/ports")) return "ports";
   if (under(pathname, "/manual")) return "manual";
   if (under(pathname, "/admin")) return "admin";
   if (under(pathname, "/account")) return "account";
@@ -27,9 +29,9 @@ function sectionOf(pathname: string): Section {
 }
 
 /**
- * 상단 헤더: KETI 로고와 제목, 메뉴 버튼(GPU 서버·스토리지·메뉴얼·관리), 검색창, 지금 메뉴의 연결된 노드 수, 내 이름(내 정보로 간다).
+ * 상단 헤더: KETI 로고와 제목, 메뉴 버튼(GPU 서버·스토리지·포트·메뉴얼·관리), 검색창, 지금 메뉴의 연결된 노드 수, 내 이름(내 정보로 간다).
  * 검색어는 URL ?q= 로 그 메뉴의 대시보드에 전달한다 (스토리지 화면이면 /storage, 나머지는 GPU 대시보드).
- * 전체 GPU 표(/gpus)에서는 그 표를 그 자리에서 거른다 (정렬은 그대로).
+ * 전체 GPU 표(/gpus)와 전체 포트(/ports)에서는 그 표를 그 자리에서 거른다 (정렬·로컬 포함은 그대로).
  * overview 는 하나만 읽는다: 스토리지 화면이면 스토리지 overview(5초), 나머지는 GPU overview(1초).
  * 그 아래 공지 배너도 그 overview 로 그린다 (요청을 더 하지 않는다).
  */
@@ -50,7 +52,7 @@ export default function Layout() {
   const pending = isAdmin ? (me.pending_count ?? 0) + (me.unassigned_count ?? 0) : 0;
 
   function onSearch(value: string) {
-    if (pathname === "/gpus") {
+    if (pathname === "/gpus" || pathname === "/ports") {
       setParams(
         (prev) => {
           if (value.trim()) prev.set("q", value);

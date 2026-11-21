@@ -16,6 +16,7 @@ import type {
   NoticeEntry,
   NoticeFields,
   Overview,
+  PortsOut,
   ProfileFields,
   ServiceEntry,
   ServiceFields,
@@ -303,6 +304,17 @@ export function useStorageHistory(key: string, range: HistoryRange) {
 // ---------------------------------------------------------------- 터미널 (/api/v1/terminal)
 
 /** 터미널 창의 접속 대상. 열 수 있는지와 그 까닭은 서버가 정한다 (브라우저 주소, 노드 주소, 호스트 키). */
+/** 포트 현황. 에이전트가 30초마다 읽으므로 10초마다 다시 읽는다. */
+export const PORTS_REFRESH_MS = 10_000;
+
+export function usePorts() {
+  return useQuery({
+    queryKey: ["ports"],
+    queryFn: () => getJson<PortsOut>("/api/v1/ports"),
+    refetchInterval: PORTS_REFRESH_MS,
+  });
+}
+
 export function useTerminalTarget(kind: NodeKind, key: string) {
   return useQuery({
     queryKey: ["terminal", kind, key],

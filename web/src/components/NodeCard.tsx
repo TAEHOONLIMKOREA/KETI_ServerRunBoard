@@ -107,6 +107,7 @@ export function NodeCard({ node, gpus, searching, pinned, folded, onPin, onFold 
             <span>CPU {fmtPct(cpu)}</span>
             <span>RAM {node.mem_total_mb ? fmtMemPair(node.mem_used_mb, node.mem_total_mb) : "—"}</span>
             <span>에이전트 {node.agent_version}</span>
+            {node.port_count !== null && <span title="지금 밖에 연 포트 수 (포트 메뉴에서 본다)">포트 {node.port_count}</span>}
             {node.errors.length > 0 && <span className="badge warn">수집 오류 {node.errors.length}</span>}
             {node.clock_skew_flag && <span className="badge warn">시계 오차</span>}
           </div>
