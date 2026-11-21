@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from runboard_common.schemas import GpuReport, NodeInfo, NodeReport, ReportError
+from runboard_server.ports import PortSnapshot, port_errors
 
 
 @dataclass
@@ -57,6 +58,8 @@ class NodeState:
     gpus: dict[str, GpuState] = field(default_factory=dict)
     errors: list[ReportError] = field(default_factory=list)
     last_sample_persist_ts: float = 0.0
+    # 포트 현황(ports.py). 에이전트가 새로 읽은 보고에만 싣는다. 메모리에만 두고 재시작하면 다음 스냅숏을 기다린다
+    ports: PortSnapshot | None = None
 
     def has_node_error(self) -> bool:
         return any(e.scope == "node" for e in self.errors)
@@ -119,7 +122,16 @@ class StateStore:
         node.clock_skew_s = clock_skew_s
         node.clock_skew_flag = clock_skew_flag
         node.conn_status = "online"
-        node.errors = list(report.errors)
+        # Docker·듣는 포트를 읽다 난 오류는 포트 현황에 둔다. GPU 건강(수집 오류)을 흔들지 않게 한다
+        found = port_errors(report.errors)
+        node.errors = [e for e in report.errors if e not in found]
+        if report.containers is not None or report.listen_ports is not None:
+            node.ports = PortSnapshot(
+                containers=None if report.containers is None else tuple(report.containers),
+                listen=None if report.listen_ports is None else tuple(report.listen_ports),
+                errors=tuple(found),
+                read_ts=ts,
+            )
 
         seen: set[str] = set()
         for gpu in report.gpus:

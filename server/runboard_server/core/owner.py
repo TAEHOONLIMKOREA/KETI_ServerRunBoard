@@ -19,12 +19,17 @@
   3. 공용 서비스면 레지스트리의 담당자
   4. 실행 계정명이 등록된 사용자·별칭과 같을 때 (근거 account_map). uid 0(root) 에는 쓰지 않는다
   5. 없으면 미확인
+
+포트 현황(ports.py)의 소유자도 여기서 정한다. 컨테이너는 소유자 라벨 → 만든 계정(runboard.launcher, root 는 빼고)
+→ 컨테이너명 규칙 → 공용 서비스 담당자, 호스트가 듣는 포트는 듣는 계정이 공용 서비스의 실행 계정이면 그 담당자,
+등록 사용자·별칭이면 그 사용자다 (root 는 빼고).
 """
 
 from __future__ import annotations
 
 import posixpath
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -139,6 +144,42 @@ class OwnerResolver:
 
     def service(self, name: str) -> ServiceEntry | None:
         return self._service_by_name.get(name)
+
+    def container_owner(
+        self, name: str | None, image: str | None, labels: Mapping[str, str]
+    ) -> tuple[str | None, str]:
+        """포트 현황의 컨테이너 소유자와 근거 (label·launcher·container_rule·service·none)."""
+        label = (labels.get(self._label_owner) or "").strip()
+        if label:
+            return self.canonical(label) or label, "label"
+        launcher = (labels.get(LAUNCHER_LABEL) or "").strip()
+        if launcher and launcher != "root":
+            return self.canonical(launcher) or launcher, "launcher"
+        if name and self._container_rule and LAUNCHER_LABEL not in labels:
+            match = self._container_rule.match(name)
+            if match:
+                user = self.canonical(match.groupdict().get("user") or match.group(0))
+                if user:
+                    return user, "container_rule"
+        for s in self._services:
+            if (s.container_re and name and s.container_re.search(name)) or (
+                s.image_re and image and s.image_re.search(image)
+            ):
+                if s.entry.owner:
+                    return self.canonical(s.entry.owner) or s.entry.owner, "service"
+                break
+        return None, "none"
+
+    def account_owner(self, user: str | None, uid: int | None) -> tuple[str | None, str]:
+        """호스트가 듣는 포트의 소유자: 듣는 계정이 공용 서비스의 실행 계정이면 그 담당자, 등록 사용자·별칭이면 그
+        사용자 (root 는 빼고)."""
+        if uid == 0 or not user:
+            return None, "none"
+        service = next((s for s in self._services if s.exec_account == user.lower()), None)
+        if service is not None and service.entry.owner:
+            return self.canonical(service.entry.owner) or service.entry.owner, "service"
+        owner = self.canonical(user)
+        return (owner, "account") if owner else (None, "none")
 
     def ignored(self, proc: ProcessReport) -> bool:
         """보고에서 뺄 프로세스인가. 실행 파일명이 owner.ignore_commands 에 있을 때 (대소문자 구분).

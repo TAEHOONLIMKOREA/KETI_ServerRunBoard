@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from runboard_common.schemas import ReportError
+from runboard_server.ports import PortOut
 
 # 노드에 대한 내 수준 (access.py). view 는 대시보드·상세·이력, use 는 그에 더해 터미널
 AccessLevel = Literal["view", "use"]
@@ -86,6 +87,18 @@ class NodeOut(BaseModel):
     gpus: list[GpuOut]
     access: AccessLevel = Field(
         default="use", description="이 노드에 대한 내 수준. view 는 보기만, use 는 터미널도 연다"
+    )
+    port_count: int | None = Field(
+        default=None,
+        description="지금 밖에 연 포트 수 ((포트, 프로토콜) 수). null 이면 포트를 읽지 않는 노드",
+    )
+    ports_read_ts: float | None = Field(default=None, description="포트를 마지막으로 읽은 시각")
+    ports: list[PortOut] | None = Field(
+        default=None, description="포트 표. 노드 상세(/nodes/{key})에서만 채운다"
+    )
+    ports_errors: list[ReportError] = Field(
+        default_factory=list,
+        description="Docker·듣는 포트를 읽다 난 오류 (노드 상세에서만). GPU 건강에는 넣지 않는다",
     )
 
 

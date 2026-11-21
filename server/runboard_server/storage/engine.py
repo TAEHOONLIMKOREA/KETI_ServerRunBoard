@@ -31,6 +31,7 @@ from runboard_server.core.detector import conn_status
 from runboard_server.core.history import BUCKET_S, RANGES, Range, bucket_start, closed_until
 from runboard_server.core.state import free_name, node_key
 from runboard_server.errors import Conflict
+from runboard_server.ports import PortNodeOut, PortSnapshot, port_count, port_errors, port_rows
 from runboard_server.storage.detector import (
     DOWN,
     array_level,
@@ -121,6 +122,9 @@ class StorageEngine:
         self.other_names: Callable[[], dict[str, str]] = dict
         # 헤더 공지 (기한 전인 것). create_app 이 GPU 엔진의 shown_notices 를 잇는다
         self.shown_notices: Callable[[float], list[NoticeOut]] = lambda now: []
+        # 포트 현황의 소유자 판정 (core/owner.OwnerResolver). create_app 이 GPU 엔진의 것을 잇는다 (등록 정보가
+        # 바뀌면 GPU 엔진이 새로 만들므로 부를 때마다 가져온다). None 이면 소유자를 붙이지 않는다
+        self.resolver: Callable[[], object | None] = lambda: None
 
     # ------------------------------------------------------------------ 쓰기 경로
 
@@ -411,6 +415,34 @@ class StorageEngine:
             io=io_points(io, start, size, count),
         )
 
+    def port_nodes(self, now: float | None = None, scope: Scope | None = None) -> list[PortNodeOut]:
+        """포트 현황: 볼 수 있는 스토리지 노드, 대시보드 순서."""
+        with self.lock:
+            now = self.clock() if now is None else now
+            resolver = self.resolver() or _NoOwners()
+            out = []
+            for node in self._nodes_in_order():
+                if not _sees(scope, node.key):
+                    continue
+                snap = _port_snapshot(node)
+                rows = port_rows(snap, resolver)
+                out.append(
+                    PortNodeOut(
+                        kind="storage",
+                        key=node.key,
+                        display_name=node.display_name or node.key,
+                        hostname=node.info.name,
+                        ip=node.info.ip,
+                        conn_status=self._conn(node, now),
+                        collected=snap is not None,
+                        read_ts=None if snap is None else snap.read_ts,
+                        errors=[] if snap is None else list(snap.errors),
+                        port_count=port_count(rows),
+                        ports=rows,
+                    )
+                )
+            return out
+
     # ------------------------------------------------------------------ 뷰 조립
 
     def _nodes_in_order(self) -> list[StorageNodeState]:
@@ -481,6 +513,8 @@ class StorageEngine:
         rows = capacity_rows(r)
         containers, missing, summary = self._containers(node)
         mounted = _mounted_by(r) if detail else {}
+        snap = _port_snapshot(node)
+        ports = port_rows(snap, self.resolver() or _NoOwners())
         capacity = [
             StorageCapacityOut(
                 id=row.id,
@@ -568,6 +602,9 @@ class StorageEngine:
             containers=containers if detail and summary is not None else None,
             watched_missing=missing if detail else [],
             docker=r.docker,
+            port_count=None if snap is None else port_count(ports),
+            ports_read_ts=None if snap is None else snap.read_ts,
+            ports=ports if detail and snap is not None else None,
             access="use" if scope is None else (scope.level("storage", node.key) or "view"),
         )
 
@@ -591,3 +628,34 @@ def _mounted_by(report: StorageReport) -> dict[str, list[str]]:
                     out.setdefault(mount, set()).add(c.name)
                     break
     return {mount: sorted(names) for mount, names in out.items()}
+
+
+def _port_snapshot(node: StorageNodeState) -> PortSnapshot | None:
+    """스토리지 노드는 보고마다 컨테이너와 듣는 포트를 싣는다. 둘 다 없으면(옛 에이전트, 둘 다 끔) None."""
+    r = node.report
+    if r.containers is None and r.listen_ports is None:
+        found = port_errors(r.errors)
+        if not found:
+            return None
+        return PortSnapshot(
+            containers=None, listen=None, errors=tuple(found), read_ts=node.measured_ts
+        )
+    return PortSnapshot(
+        containers=None if r.containers is None else tuple(r.containers),
+        listen=None if r.listen_ports is None else tuple(r.listen_ports),
+        errors=tuple(port_errors(r.errors)),
+        read_ts=node.measured_ts,
+    )
+
+
+class _NoOwners:
+    """소유자를 붙이지 않는 판정 (스토리지 엔진을 혼자 쓰는 테스트)."""
+
+    def container_owner(self, name, image, labels):
+        return None, "none"
+
+    def account_owner(self, user, uid):
+        return None, "none"
+
+    def display_name(self, username):
+        return username

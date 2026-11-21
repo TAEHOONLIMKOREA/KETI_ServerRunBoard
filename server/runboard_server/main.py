@@ -39,6 +39,7 @@ from runboard_server.access import BUILTIN_NAME, AccessControl
 from runboard_server.accounts import AccountError, AccountService
 from runboard_server.api import accounts as accounts_api
 from runboard_server.api import admin, ingest, query
+from runboard_server.api import ports as ports_api
 from runboard_server.api import storage as storage_api
 from runboard_server.api import terminal as terminal_api
 from runboard_server.config import ServerConfig, load_server_config
@@ -89,6 +90,9 @@ def create_app(
     engine.other_names = storage.names
     storage.other_names = engine.names
     storage.shown_notices = engine.shown_notices
+    storage.resolver = lambda: (
+        engine.resolver
+    )  # 포트 현황의 소유자. 등록 정보가 바뀌면 엔진이 새로 만든다
     # 계정 서비스는 엔진과 같은 시계를 쓴다 (테스트가 engine.clock 을 바꾸면 인증도 따라간다). DB 없으면 None
     accounts = (
         AccountService(
@@ -151,6 +155,7 @@ def create_app(
     app.include_router(accounts_api.auth_router)
     app.include_router(query.router)
     app.include_router(storage_api.router)
+    app.include_router(ports_api.router)
     app.include_router(terminal_api.router)
     app.include_router(admin.router)
     app.include_router(accounts_api.admin_router)

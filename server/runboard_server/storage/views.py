@@ -20,6 +20,7 @@ from runboard_common.storage import (
     NetReport,
     VolumeReport,
 )
+from runboard_server.ports import PortOut
 from runboard_server.views import AccessLevel, NoticeOut
 
 Health = Literal["ok", "warn", "crit"]
@@ -146,6 +147,14 @@ class StorageNodeOut(BaseModel):
         description="감시 대상인데 목록에 없는(또는 Docker 를 읽지 못해 확인 못 한) 이름. 노드 상세에서만 채운다",
     )
     docker: DockerInfo | None = Field(default=None, description="Docker 버전과 디스크 사용량")
+    port_count: int | None = Field(
+        default=None,
+        description="지금 밖에 연 포트 수 ((포트, 프로토콜) 수). null 이면 포트를 읽지 않는 노드",
+    )
+    ports_read_ts: float | None = Field(default=None, description="포트를 마지막으로 읽은 시각")
+    ports: list[PortOut] | None = Field(
+        default=None, description="포트 표. 노드 상세(/nodes/{key})에서만 채운다"
+    )
     access: AccessLevel = Field(
         default="use", description="이 노드에 대한 내 수준. view 는 보기만, use 는 터미널도 연다"
     )

@@ -54,6 +54,7 @@ from runboard_server.core.sessions import Session, SessionTracker, Workload
 from runboard_server.core.state import GpuState, NodeState, StateStore, free_name, node_key
 from runboard_server.errors import Conflict
 from runboard_server.notices import NoticeEntry, banner_order
+from runboard_server.ports import PortNodeOut, port_count, port_rows
 from runboard_server.registry import Registry
 from runboard_server.views import (
     GpuHistoryOut,
@@ -409,7 +410,7 @@ class Engine:
             node = self.state.nodes.get(name)
             if node is None or not _sees(scope, name):
                 return None
-            return self._node_out(node, self.clock() if now is None else now, scope)
+            return self._node_out(node, self.clock() if now is None else now, scope, detail=True)
 
     def node_list(self, now: float | None = None) -> list[NodeBrief]:
         """관리용 노드 목록 (kind gpu). 대시보드와 같은 순서이고 GPU 는 수만 센다."""
@@ -605,8 +606,12 @@ class Engine:
             age_s=max(0.0, now - n.received_ts),
         )
 
-    def _node_out(self, node: NodeState, now: float, scope: Scope | None = None) -> NodeOut:
+    def _node_out(
+        self, node: NodeState, now: float, scope: Scope | None = None, detail: bool = False
+    ) -> NodeOut:
+        """detail 이면 포트 표와 포트 수집 오류도 싣는다 (노드 상세)."""
         conn = conn_status(node.received_ts, now, self.th, node.info.report_interval_s or 0.0)
+        ports = port_rows(node.ports, self.resolver)
         gpus = [
             self._gpu_out(node, g, conn, now)
             for g in sorted(node.gpus.values(), key=lambda g: g.report.index)
@@ -636,7 +641,36 @@ class Engine:
             free_gpu_count=sum(1 for g in gpus if g.occupancy == "free"),
             gpus=gpus,
             access="use" if scope is None else (scope.level("gpu", node.key) or "view"),
+            port_count=None if node.ports is None else port_count(ports),
+            ports_read_ts=None if node.ports is None else node.ports.read_ts,
+            ports=ports if detail and node.ports is not None else None,
+            ports_errors=list(node.ports.errors) if detail and node.ports is not None else [],
         )
+
+    def port_node(self, node: NodeState, now: float) -> PortNodeOut:
+        """GET /api/v1/ports 의 노드 하나."""
+        rows = port_rows(node.ports, self.resolver)
+        return PortNodeOut(
+            kind="gpu",
+            key=node.key,
+            display_name=node.display_name or node.key,
+            hostname=node.info.name,
+            ip=node.info.ip,
+            conn_status=conn_status(
+                node.received_ts, now, self.th, node.info.report_interval_s or 0.0
+            ),
+            collected=node.ports is not None,
+            read_ts=None if node.ports is None else node.ports.read_ts,
+            errors=[] if node.ports is None else list(node.ports.errors),
+            port_count=port_count(rows),
+            ports=rows,
+        )
+
+    def port_nodes(self, now: float | None = None, scope: Scope | None = None) -> list[PortNodeOut]:
+        """포트 현황: 볼 수 있는 GPU 노드, 대시보드 순서."""
+        with self.lock:
+            now = self.clock() if now is None else now
+            return [self.port_node(n, now) for n in self._nodes_in_order() if _sees(scope, n.key)]
 
     def _gpu_sessions(self, node: str, gpu_uuid: str) -> list[Session]:
         """화면과 샘플의 occupied 가 보는 GPU 의 열린 세션: 이 노드의 것과, 다른 노드가 보고 중인(active) 것.
