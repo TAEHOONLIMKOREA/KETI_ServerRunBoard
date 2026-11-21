@@ -127,6 +127,8 @@ RunBoard 는 연구실 GPU 서버의 GPU 를 누가 어떤 작업으로 쓰고 �
 | 프로세스 | 실행 계정·uid, 부모 PID, 시작 시각, 명령어 | psutil (`/proc`) |
 | 프로세스 | 프로세스 그룹(pgid), 컨테이너 ID | `getpgid`, `/proc/<pid>/cgroup` (Linux 만) |
 | 프로세스 | 컨테이너 이름·이미지·라벨 | Docker API |
+| 포트 | Docker 컨테이너 전부의 이름·이미지·상태·네트워크·`runboard.` 라벨·compose 프로젝트·서비스·호스트 포트 | Docker API (`ports_interval` 마다, 아래 '포트 현황') |
+| 포트 | 호스트가 듣는 포트의 주소·포트·프로토콜·계정 | `/proc/net/tcp`·`tcp6`·`udp`·`udp6` (〃) |
 
 - 프로세스는 NVML 의 연산·그래픽 프로세스 목록을 PID 로 합친 것이다. PID 는 호스트 기준이므로 에이전트는 호스트에서 돌거나 컨테이너라면 `--pid=host` 로 돈다.
 - 메모리는 MiB 로 보낸다. SM 사용률은 지원하지 않는 GPU·드라이버에서 비어 있고, 그때 `process_util` 항목이 `NOT_SUPPORTED` 로 보고된다.
@@ -194,6 +196,7 @@ RunBoard 는 연구실 GPU 서버의 GPU 를 누가 어떤 작업으로 쓰고 �
 - `--fake-gpus N` 은 앞에서부터 N 개만 만든다 (최대 8). `--no-churn` 은 GPU 4 의 짧은 작업을 끈다. `--fake-boot-id` 를 바꾸면 재부팅처럼 보인다.
 - 노드를 여러 개 띄우려면 `--node` 만 다르게 한다. GPU UUID·부팅 ID·IP(`10.0.0.<10 + 이름 끝 숫자>`)는 노드 이름에서 정해진다. GPU 가 4개 이상이면 `gpu:3` 의 `process_util` `NOT_SUPPORTED` 가 늘 들어 있다.
 - 프로세스 시작 시각이 고정된 기준 시각(2025-10-16 00:00 UTC) 근처라서 화면의 경과 시간이 1년 넘게 나온다.
+- 포트 현황(`FakePortSource`)은 컨테이너 `taehoon_torch`(6006), `vllm-qwen`(8000), `triton-bench`(8001-8003 → 8000-8002, `runboard.owner=jihye`), `redis-cache`(127.0.0.1:6379), `minsu_lab`(멈춤, 8888 을 잡아 둔 채), `label-studio`(8080, `minsu`), `monitoring-grafana-1`(3000, compose `monitoring`), `dcgm-exporter`(호스트 네트워크), `stoic_lovelace`(포트 없음)와, 호스트의 sshd(22)·systemd-resolved(127.0.0.53:53)·`minsu` 의 Jupyter(8890)·dcgm-exporter(9400)·ollama(127.0.0.1:11434)다. 도는 컨테이너의 포트마다 root 가 듣는다 (docker-proxy). 노드 번호(이름 끝 숫자, 없으면 1)마다 컨테이너가 다르다: 1 은 `label-studio`·grafana 를 뺀 전부, 2 는 `vllm-qwen`·`triton-bench`·`minsu_lab`·Jupyter 대신 `label-studio`, 3 은 `triton-bench`·`redis-cache`·`minsu_lab`·Jupyter 대신 grafana 다. 노드 이름이 다르면 컨테이너 ID 가 다르다.
 
 ### Docker 소켓 중계
 
@@ -210,6 +213,33 @@ Docker 는 누가 컨테이너를 만들었는지 기록하지 않고, 컨테이
 - 사용자 소켓을 컨테이너에 마운트하는 것은 막지 않는다. docker 권한은 사실상 root 권한이라 작정한 우회까지 막지는 못한다. 중계의 목적은 평소 사용을 정확히 남기는 것이다.
 - 중계의 `--owner-label` 은 서버의 `owner.label_owner` 와 같아야 한다 (둘 다 기본 `runboard.owner`). `runboard.launcher` 는 이름을 바꿀 수 없다.
 - 중계를 멈추거나 다시 시작하면(`SIGTERM`) 새 연결을 받지 않고 2초 기다린 뒤 남은 연결을 양쪽 모두 끊는다. 오래 열린 연결(`docker attach`, `exec -it`, `logs -f`, BuildKit 빌드)과 2초 안에 끝나지 않은 요청은 오류로 끝나고 컨테이너는 계속 돈다. 10초 안에 끝나지 않으면 systemd 가 강제로 끝낸다.
+
+### 포트 현황
+
+서버별 포트 현황(3장 '포트 현황', 7장 '포트')을 위해 두 에이전트가 같은 것을 모은다. Docker 컨테이너가 호스트에 연 포트와 호스트가 듣는 포트다. Docker 응답 해석과 `/proc/net` 읽기는 `common/runboard_common/dockerjson.py`·`listen.py` 에 한 벌 있고 두 에이전트가 같이 쓴다.
+
+| 항목 | 읽는 법 |
+|---|---|
+| 컨테이너 목록 | Docker API `GET /containers/json?all=1`. 멈춘 것도 넣는다. 이름(앞의 `/` 를 뗀다), 이미지, 상태(`State.Status`), 네트워크 방식(`HostConfig.NetworkMode`), `runboard.` 로 시작하는 라벨(16개까지), compose 프로젝트·서비스(`com.docker.compose.project`·`service` 라벨) |
+| 컨테이너가 연 포트 | 도는 컨테이너는 목록의 `Ports` 중 `PublicPort` 가 있는 것 (주소, 호스트 포트, 컨테이너 포트, 프로토콜). 멈춘·재시작 중인 컨테이너는 `Ports` 가 비므로 `GET /containers/{id}/json` 의 `HostConfig.PortBindings` (다시 시작하면 묶을 포트). 주소가 비면 `0.0.0.0`, 호스트 포트가 비었거나(Docker 가 고른다) 범위면 뺀다. Dockerfile 의 `EXPOSE` 만 있고 호스트 포트가 없는 것은 넣지 않는다 |
+| 호스트가 듣는 포트 | `/proc/net/tcp`·`tcp6` 의 LISTEN(`0A`) 소켓, `/proc/net/udp`·`udp6` 의 상대가 없는(`07`, 상대 포트 0) 소켓 (`ss -tuln` 과 같다). 주소·포트·프로토콜·uid 와 그 uid 의 계정 이름. 같은 (주소, 포트, 프로토콜)은 한 번 |
+| 듣는 프로세스 | root 로 도는 에이전트(스토리지)만. 소켓 inode 를 `/proc/<pid>/fd` 에서 찾아 PID, 이름(`/proc/<pid>/comm`. 인자는 없다), 그 프로세스의 컨테이너(cgroup 의 64자 ID) |
+
+- 환경변수·명령줄(`Config.Env`·`Cmd`)은 비밀값이 들 수 있어 보고에 싣지 않는다. 라벨도 `runboard.` 로 시작하는 것만 싣는다. 서버의 `owner.label_owner` 를 `runboard.` 로 시작하지 않는 이름으로 바꾸면 포트 표에서 소유자 라벨이 보이지 않는다.
+- `/proc/net` 은 에이전트의 네트워크 네임스페이스(호스트)만 보인다. 브리지 네트워크 컨테이너 안에서 듣는 포트는 보이지 않고, Docker 가 연 호스트 포트(`docker-proxy`)와 호스트 네트워크 컨테이너(`--network host`)의 포트는 보인다. userland proxy 를 끈 Docker 는 `docker-proxy` 가 없어 듣는 포트에 나오지 않지만 컨테이너 목록으로 보인다. 자기 IP 를 갖는 네트워크(macvlan·ipvlan)의 컨테이너는 호스트 포트를 쓰지 않으므로 나오지 않는다.
+- IPv4 대응 IPv6 주소는 Python 판본과 상관없이 `::ffff:127.0.0.1` 처럼 적는다.
+- `/proc/net/tcp` 나 `udp` 를 읽지 못하면 `node` `ports` `ERROR` 를 남긴다. `tcp6`·`udp6` 은 IPv6 를 끈 커널에 없으므로 오류가 아니다.
+- 보고 한도: 컨테이너 256개, 컨테이너마다 포트 256·라벨 16개, 보고 한 건의 포트 합(컨테이너 포트 + 듣는 포트) 2048개. 컨테이너 포트를 먼저 채우고 남는 만큼 듣는 포트를 싣는다. 넘으면 자르고 알린다 (스토리지는 `limit`, GPU 는 `ports` 항목의 `NOT_SUPPORTED`). 서버는 이 상한을 넘는 보고를 422 로 거절한다.
+
+GPU 에이전트 (`agent_gpu/runboard_agent/collector/ports.py`·`containers.py`):
+
+- 따로 도는 스레드가 `ports_interval`(30초)마다 읽는다. 보고 루프는 1초마다 수집하지만 포트는 보고마다 싣지 않는다. 아직 보내지 않은 새 스냅숏이 있으면 다음에 보내는 보고 하나에 `containers`·`listen_ports` 로 싣고, 그 보고를 보내는 데 성공하면 보낸 것으로 친다. 실패하면 다음 보고에 다시 싣는다. 그 밖의 보고는 두 필드가 null(이번 보고에서 읽지 않음)이다.
+- 컨테이너는 이미 쓰는 `docker` 패키지의 저수준 API 로 읽고, 멈춘 컨테이너만 상세를 더 읽는다. Docker 소켓 중계를 지나도 조회는 그대로 통한다. 소켓(`/var/run/docker.sock`)도 `DOCKER_HOST` 도 없으면 Docker 가 없는 노드로 보고 듣는 포트만 보낸다 (`containers` null, 오류 없음). 붙지 못하거나 실패하면 `containers` 는 null 이고 `node` `docker` `ERROR`(권한이면 `NO_PERMISSION`)를 남긴다. 컨테이너 목록의 JSON 이 1 MiB 를 넘으면 그 뒤 컨테이너는 라벨을 빼고, 1.25 MiB 를 넘으면 그 뒤를 뺀다.
+- 에이전트는 비root(`runboard` 계정)라 다른 계정의 `/proc/<pid>/fd` 를 읽지 못한다. 듣는 포트는 계정까지만 보내고, 호스트 네트워크 컨테이너의 포트도 어느 컨테이너인지 모른다.
+- 포트 현황의 오류는 모두 항목이 `docker`·`ports` 다. 서버는 이것을 GPU 의 수집 오류(뱃지·건강)에 넣지 않고 포트 현황에 따로 보인다.
+- `--once` 는 먼저 한 번 읽고 그 보고에 싣는다. `ports = false` 면 읽지 않는다.
+
+스토리지 에이전트는 컨테이너를 상태·자원과 함께 보고마다 싣고(아래 '컨테이너'), 듣는 포트는 `ports` 워커가 `ports_interval` 마다 읽은 가장 최근 것을 보고마다 싣는다.
 
 ### 스토리지 에이전트
 
@@ -231,6 +261,10 @@ Docker 는 누가 컨테이너를 만들었는지 기록하지 않고, 컨테이
 | 어레이 (ZFS) | 풀 이름, 구성 형태, health, 정상 여부, 쓸 수 있는 크기·사용량, 구성 장치, 고장 장치, scrub·resilver 진행률 | `zpool list`, `zfs list`, `zpool status` |
 | NIC | 이름, 링크 속도, 연결 여부, 수신·송신 바이트/초 | `/sys/class/net/<이름>` |
 | 디렉터리 | 경로, 사용량, 잰 시각, 오류 | du (설정한 경로만) |
+| 컨테이너 | 이름, ID, 이미지, 상태, 건강 검사, 만든·시작·끝난 시각, 종료 코드, 메모리 부족 종료, 재시작 횟수·정책, 네트워크, compose 프로젝트·서비스, `runboard.` 라벨, 호스트 포트, 마운트 | Docker API (아래 '컨테이너') |
+| 컨테이너 | CPU 사용률, 메모리 사용·한도, 디스크 읽기·쓰기 속도 | cgroup v2 (`cpu.stat`·`memory.current`·`memory.stat`·`memory.max`·`io.stat`) |
+| Docker | 버전, API 버전, 이미지·컨테이너 쓰기 층·볼륨·빌드 캐시가 쓴 용량 | `GET /version`, `GET /system/df` |
+| 포트 | 호스트가 듣는 포트, 듣는 프로세스와 그 컨테이너 | `/proc/net`, `/proc/<pid>/fd` (위 '포트 현황') |
 
 - 속도는 직전 수집과의 차이를 그 사이 시간으로 나눈 값이다. 첫 수집과 카운터가 줄어든 때(장치 재연결)는 null 이다. 디스크 섹터는 장치의 블록 크기와 상관없이 512 바이트로 센다. 바쁜 비율은 장치가 I/O 를 처리한 시간(`io_ticks`)의 비율이고 100% 에서 자른다.
 - 볼륨의 사용은 `f_blocks − f_bfree`, 남은 것은 일반 계정이 쓸 수 있는 양(`f_bavail`, df 의 Avail)이다. inode 는 파일시스템이 알려 줄 때(`f_files` > 0)만 보낸다. ZFS 볼륨의 장치는 데이터셋 이름(`tank/data`)이다. 마운트 위치의 8진 이스케이프(`\040` 등)는 풀어서 보낸다.
@@ -252,20 +286,23 @@ Docker 는 누가 컨테이너를 만들었는지 기록하지 않고, 컨테이
 
 #### 워커와 외부 명령
 
-보고 루프는 `/proc`·`/sys` 와 로컬 파일시스템의 statvfs 만 읽고 외부 명령을 기다리지 않는다. 외부 명령은 데몬 워커 스레드 셋에서만 돌고, 루프는 워커마다 가장 최근 결과를 쓴다.
+보고 루프는 `/proc`·`/sys` 와 로컬 파일시스템의 statvfs 만 읽고 외부 명령과 Docker 를 기다리지 않는다. 외부 명령과 Docker API 요청은 데몬 워커 스레드에서만 돌고, 루프는 워커마다 가장 최근 결과를 쓴다.
 
 | 워커 | 명령 | 주기 | 시간 제한 |
 |---|---|---|---|
 | `smart` | `smartctl --version`, 디스크마다 `smartctl -j -i -H -A -n standby <장치>` (한 번에 하나) | `smart_interval`(1800초)마다 한 바퀴. 바퀴가 시작한 때부터 잰다 | 명령마다 30초 |
 | `zpool` | `zpool list -Hp -o name,health`, `zfs list -Hp -o name,used,avail -d 0`, `zpool status` | `interval`(10초)마다 | 명령마다 15초 |
 | `du` | 경로마다 `nice -n19 ionice -c3 du -sx -B1 -- <경로>` (한 번에 하나) | 한 바퀴가 끝나고 `dir_usage_interval`(21600초) 뒤. `dir_usage_paths` 가 비면 돌지 않는다 | 경로마다 1800초 |
+| `docker` | Docker API `GET /version`, `GET /containers/json?all=1`, 컨테이너마다 `GET /containers/{id}/json` (명령이 아니라 소켓 요청) | `containers_interval`(30초)마다. `containers = false` 면 없다 | 요청마다 10초, 한 바퀴 60초 |
+| `docker-df` | `GET /system/df` | 한 바퀴가 끝나고 `docker_df_interval`(3600초) 뒤 | 120초 |
+| `ports` | `/proc/net` 과 `/proc/<pid>/fd` 읽기 (위 '포트 현황') | `ports_interval`(30초)마다. `ports = false` 면 없다 | 없다 |
 
 - 워커는 에이전트가 시작하자마자 첫 바퀴를 돈다. 그 결과가 나오기 전의 보고에는 디스크의 SMART 값·온도와 ZFS 풀이 없고 디렉터리 사용량은 null 이다.
 - 명령은 `LC_ALL=C` 로 돌려 출력이 번역되지 않게 하고, PATH 에 `/usr/local/sbin`·`/usr/sbin`·`/sbin` 을 더한다.
 - 시간 제한을 넘긴 명령은 죽이고 5초 더 기다린다. 그래도 끝나지 않으면(끊을 수 없는 디스크 I/O 에 걸린 D 상태) 그 프로세스가 끝날 때까지 그 워커는 새 명령을 띄우지 않는다. 같은 장치에 매달린 프로세스가 쌓이지 않게 하려는 것이다.
 - smart·zpool 워커의 명령 하나가 시간 제한의 3배(smartctl 90초, zpool 45초)를 넘게 돌고 있으면 루프는 지난 값을 그대로 보내고 `node` `smart`(또는 `zpool`) `ERROR` `응답 없음` 을 붙인다. du 는 3배(5400초)를 넘으면 그 경로의 `error` 를 `응답 없음` 으로 보낸다.
 - 워커의 예외는 `<워커> 워커 실패` 와 스택을 로그에 남기고 다음 주기에 다시 돈다.
-- `--once` 는 워커를 띄우지 않고 SMART 와 zpool 을 한 바퀴씩 먼저 돈 뒤 한 번 보고한다. du 는 돌지 않는다.
+- `--once` 는 워커를 띄우지 않고 SMART·zpool·Docker 목록·듣는 포트를 한 바퀴씩 먼저 돈 뒤 한 번 보고한다. du 와 Docker 디스크 사용량은 돌지 않는다.
 
 #### SMART
 
@@ -317,6 +354,29 @@ ZFS 는 zpool 워커가 읽는다.
 - 다시 잴 때까지 지난 바퀴의 값을 그대로 보낸다. 첫 바퀴에서 아직 재지 않은 경로는 사용량이 null 이다.
 - du 의 문제는 그 디렉터리의 `error` 에만 적고 보고의 `errors` 에는 넣지 않는다 (노드 건강을 올리지 않는다). 경로를 뺀 것만 `errors` 의 `node` `limit` 이다.
 
+#### 컨테이너
+
+`containers = true`(기본)면 Docker 소켓(`docker_socket`, 기본 `/var/run/docker.sock`)에 httpx 로 붙어 컨테이너 전부(멈춘 것 포함)를 읽는다 (`agent_storage/runboard_storage_agent/collector/containers.py`). 이름·이미지·상태·포트·라벨은 위 '포트 현황' 과 같고, 스토리지 노드는 여기에 상태와 자원을 더 보낸다.
+
+| 값 | 읽는 법 |
+|---|---|
+| 건강 검사 | `State.Health.Status` (`starting`·`healthy`·`unhealthy`). 검사가 없으면 null |
+| 시각 | 만든 시각(목록의 `Created`), `State.StartedAt`·`FinishedAt` (`0001-01-01` 은 null) |
+| 종료 코드, 메모리 부족 종료 | `State.ExitCode`(끝난 적이 있고 지금 돌지 않을 때만), `State.OOMKilled` |
+| 재시작 | `RestartCount`(재시작 정책으로 다시 띄운 횟수), `HostConfig.RestartPolicy.Name` |
+| 마운트 | 목록의 `Mounts`: 종류, 호스트 경로(볼륨은 `/var/lib/docker/volumes/<이름>/_data`), 컨테이너 안 경로, 볼륨 이름, 읽기 전용. 32개까지이고 경로가 256자를 넘는 것은 뺀다 |
+| CPU | `cpu.stat` 의 `usage_usec` 차이. 코어 하나를 100% 로 본다 (`docker stats` 와 같다) |
+| 메모리 | `memory.current` 에서 `memory.stat` 의 `inactive_file` 을 뺀 값 (`docker stats` 와 같다). 한도는 `memory.max` 이고 `max` 면 null |
+| 디스크 | `io.stat` 의 장치별 `rbytes`·`wbytes` 합의 차이 |
+
+- cgroup 디렉터리는 systemd 드라이버(`/sys/fs/cgroup/system.slice/docker-<ID>.scope`), cgroupfs 드라이버(`/sys/fs/cgroup/docker/<ID>`) 순으로 보고, 없으면 주 프로세스의 `/proc/<pid>/cgroup` 경로에서 ID 가 든 마디까지 쓴다. cgroup v1 은 읽지 않는다 (자원이 null).
+- 목록은 `docker` 워커가 30초마다 읽고, 자원은 보고 루프가 보고마다(10초) cgroup 파일을 읽어 직전 보고와의 차이로 낸다. 첫 보고와 카운터가 줄어든 때(컨테이너를 다시 띄웠다)는 null 이다. 도는(`running`·`paused`) 컨테이너만 자원이 있다.
+- Docker 디스크 사용량은 볼륨마다 크기를 재느라 느리므로 `docker-df` 워커가 따로 잰다. 이미지는 `LayersSize`(겹치는 층은 한 번), 쓰기 층은 `SizeRw` 합, 볼륨은 크기를 아는 것(`UsageData.Size` 0 이상)의 합, 빌드 캐시는 공유하지 않는 것의 합이다. 실패하면 지난 값을 두고 `node` `docker_df` `ERROR` 를 남긴다.
+- Docker 소켓이 없으면 Docker 가 없는 서버로 보고 `containers`·`docker` 를 null 로 보낸다 (오류 없음). 한 번 있던 소켓이 없어지면(데몬이 멈췄다) `node` `docker` `ERROR` `Docker 소켓이 없어졌다` 다.
+- 소켓에 붙지 못하거나(권한이면 `NO_PERMISSION`), 요청 하나가 10초 안에 끝나지 않거나, 한 바퀴가 60초를 넘으면 그 바퀴를 버리고 `containers` 를 null 로, `node` `docker` 오류를 보낸다. 지난 목록을 그대로 보내지 않는다. 멈춘 데몬의 컨테이너가 도는 것으로 보이지 않게 하려는 것이다. 서버는 이때 감시 대상을 모두 확인하지 못한 것으로 본다 (3장 '건강과 뱃지').
+- 첫 바퀴가 끝나기 전의 보고는 `containers` 가 null 이다. 목록과 상세 사이에 지워진 컨테이너(404)는 뺀다. 상세만 실패한 컨테이너는 목록의 값(이름·이미지·상태·포트)으로 보내고 오류를 하나 남긴다.
+- 컨테이너 목록의 JSON 이 1 MiB 를 넘으면 그 뒤 컨테이너는 마운트·라벨을 빼고, 1.25 MiB 를 넘으면 그 뒤 컨테이너를 뺀다 (보고 본문 상한 2 MiB). `limit` 으로 알린다.
+
 #### 보고와 실패 처리
 
 - `interval`(10초)마다 수집하고 보고한다. GPU 에이전트 같은 동작 중·유휴 구분은 없고, 보고의 `report_interval_s` 는 `interval` 이다. 보고는 늘 노드 전체 상태 한 건(`StorageReport`)이다.
@@ -324,7 +384,7 @@ ZFS 는 zpool 워커가 읽는다.
 - 로그는 첫 실패와 10회마다 `보고 실패 (N회, 다음 재시도 Ns 후): …` 이고, 401·403 이면 사유가 `인증 실패 HTTP 401: 토큰을 확인하라` 다. 다시 붙으면 `서버 연결 복구 (실패 N회 후)` 를 남긴다.
 - 수집 자체가 예외로 끝나면 `수집 실패` 와 스택을 로그에 남기고 `interval` 뒤 다시 한다.
 
-값을 읽지 못하면 null 을 보내고 이유를 `errors` 에 적는다. 범위는 `node`·`volume:<마운트>`·`disk:<이름>`·`array:<이름>`·`net:<이름>`, 코드는 `ERROR`·`NO_PERMISSION`·`NOT_SUPPORTED` 다.
+값을 읽지 못하면 null 을 보내고 이유를 `errors` 에 적는다. 범위는 `node`·`volume:<마운트>`·`disk:<이름>`·`array:<이름>`·`net:<이름>`·`container:<이름>`, 코드는 `ERROR`·`NO_PERMISSION`·`NOT_SUPPORTED` 다.
 
 | 범위 | 항목 | 뜻 |
 |---|---|---|
@@ -332,6 +392,9 @@ ZFS 는 zpool 워커가 읽는다.
 | `node` | `smart` | smartctl 이 없거나 7.0 보다 오래됐다(`NOT_SUPPORTED`), smartctl 이 응답하지 않는다(`ERROR` `응답 없음`) |
 | `node` | `zpool` | zpool·zfs 명령이 실패했거나 응답하지 않는다 |
 | `node` | `limit` | 보고 한도 때문에 항목을 빼거나 잘랐다 (`NOT_SUPPORTED`) |
+| `node` | `docker` | Docker 에 붙지 못했거나 응답이 없다, 소켓이 없어졌다 (`ERROR`, `NO_PERMISSION`). `containers` 는 null |
+| `node` | `docker_df` | Docker 디스크 사용량을 재지 못했다 (지난 값을 둔다) |
+| `node` | `ports` | `/proc/net/tcp`·`udp` 를 읽지 못했다 |
 | `volume:<마운트>` | `statvfs` | 용량을 읽지 못해 그 볼륨이 빠졌다 (`NO_PERMISSION`, `ERROR`) |
 | `disk:<이름>` | `smart` | 그 디스크의 SMART 를 읽지 못했다 (위 'SMART') |
 | 항목의 범위 | `validation` | 항목 하나가 보고 형식에 맞지 않아 그 항목만 뺐다 (`ERROR`) |
@@ -340,7 +403,7 @@ ZFS 는 zpool 워커가 읽는다.
 
 - 문자열은 스키마 길이로 자른다: 모델·시리얼 128자, 상태·RAID 수준·진행 작업·파일시스템 종류 32자, 이름 64자, 오류 문구 200자.
 - 마운트 위치·장치·디렉터리 경로가 256자를 넘는 항목은 뺀다 (자르면 다른 경로가 된다).
-- 목록은 볼륨 512, 디스크 256, 어레이 64, NIC 64, 디렉터리 256, 오류 256개까지, 어레이의 장치 목록은 128개까지 보낸다. 넘치면 자르고 `node` `limit` 을 남긴다. 서버는 이 상한을 넘는 보고를 422 로 거절한다.
+- 목록은 볼륨 512, 디스크 256, 어레이 64, NIC 64, 디렉터리 256, 컨테이너 256, 오류 256개까지, 어레이의 장치 목록은 128개까지, 포트는 합쳐서 2048개까지 보낸다. 넘치면 자르고 `node` `limit` 을 남긴다. 서버는 이 상한을 넘는 보고를 422 로 거절한다.
 - 서버는 `NOT_SUPPORTED` 로 노드 건강을 올리지 않는다 (3장 '스토리지 노드').
 
 #### 스토리지 노드의 이름과 식별자
@@ -361,9 +424,11 @@ ZFS 는 zpool 워커가 읽는다.
 | 디스크 | `nvme0n1` (시스템 SSD) 과 HDD `sda`~`sdg`. 모두 SMART 통과 |
 | NIC | `eno1` (1 Gbps), `enp65s0f0` (10 Gbps) |
 | 디렉터리 | `/srv/archive/projects`, `/tank/data/datasets`, `/tank/backup/daily` (6시간마다 잰 값) |
+| 컨테이너 | `minio`·`nextcloud-app`·`nextcloud-db`(127.0.0.1:5432 에만)·`ftp`(21, 21000-21010 범위)·`node-exporter`(호스트 네트워크)가 돌고, `restic-backup`(매일 03:00 UTC 부터 40분, `runboard.launcher=jihye`)·`syncthing`(멈춤, 포트를 잡아 둔 채, `minsu`)이 멈춰 있다. Docker 27.3.1 |
+| 듣는 포트 | sshd·rpcbind·smbd·nfsd(프로세스 없음)·systemd-resolved, 도는 컨테이너의 포트마다 docker-proxy, `node-exporter` 의 9100(그 컨테이너의 프로세스) |
 
 - 서버 판정은 `/srv/archive` 때문에 `용량 주의` 뱃지와 주의다. 사용량은 시간에 따라 천천히 늘었다가 주기마다 되돌아가고, 속도·온도·CPU 는 부드럽게 오르내린다.
-- `--fake-degraded`(또는 `[fake]` 의 `degraded = true`)는 md0 의 sdc1 을 고장으로 빼 `degraded` 로 만들고, sdc 의 SMART 를 `failed`(재할당 184·보류 24 섹터)로 한다. 서버 판정은 `어레이 이상`·`디스크 고장`·`디스크 주의` 가 더해지고 위험이다.
+- `--fake-degraded`(또는 `[fake]` 의 `degraded = true`)는 md0 의 sdc1 을 고장으로 빼 `degraded` 로 만들고, sdc 의 SMART 를 `failed`(재할당 184·보류 24 섹터)로 한다. 서버 판정은 `어레이 이상`·`디스크 고장`·`디스크 주의` 가 더해지고 위험이다. `nextcloud-app` 은 메모리 부족으로 2분마다 죽고 다시 뜬다 (`restarting`, 종료 코드 137). `재시작 반복`·`메모리 부족 종료` 가 붙고, 감시 대상으로 켜면 `컨테이너 중지` 도 붙는다.
 - 노드를 여러 개 띄우려면 `--node` 만 다르게 한다 (`nas01`, `nas02` …). 부팅 ID·IP(`10.0.1.<10 + 이름 끝 숫자>`)·시리얼이 이름에서 정해지고, 이름 끝 숫자에 따라 파형과 사용량이 어긋난다.
 
 ## 3. 서버 동작
@@ -651,7 +716,8 @@ GPU 의 열린 세션은 이 노드의 세션(실행 중·미확인)에 더해, 
 | 용량 행, 볼륨 | 사용률이나 inode 사용률이 `usage_crit_pct`(95%) 이상 | 둘 중 높은 쪽이 `usage_warn_pct`(85%) 이상, 또는 읽기 전용 |
 | 디스크 | SMART `failed` | 재할당 섹터·보류 섹터·NVMe 미디어 오류가 1 이상, 또는 온도가 HDD 는 `disk_temp_warn_c`(55°C), SSD·NVMe 는 `ssd_temp_warn_c`(70°C) 이상 |
 | 어레이 (md, ZFS 풀) | 에이전트가 보낸 `healthy` 가 false (2장 'md 와 ZFS') | 없다 |
-| 노드 | 용량 행·디스크·어레이 중 가장 나쁜 것 | 그에 더해 수집 오류 중 `ERROR`·`NO_PERMISSION` 이 있으면 적어도 주의 |
+| 컨테이너 | 감시 대상인데 실행 중이 아니다 | 재시작 반복, 건강 검사 `unhealthy`, 마지막 종료가 메모리 부족 |
+| 노드 | 용량 행·디스크·어레이·컨테이너 중 가장 나쁜 것. 목록에 없는 감시 대상이 있으면 위험 | 그에 더해 수집 오류 중 `ERROR`·`NO_PERMISSION` 이 있으면 적어도 주의 |
 
 - 회전 여부를 모르는 디스크는 SSD 기준을 쓴다.
 - `NOT_SUPPORTED`(SMART 없는 장치, USB 브리지, 보고 한도)는 늘 그런 것이라 노드 건강을 올리지 않고 상세의 수집 오류 표에만 보인다.
@@ -668,9 +734,16 @@ GPU 의 열린 세션은 이 노드의 세션(실행 중·미확인)에 더해, 
 | `디스크 고장` | 빨강 | SMART `failed` 인 디스크가 있다 |
 | `디스크 주의` | 주황 | 재할당·보류 섹터나 NVMe 미디어 오류가 있는 디스크가 있다 |
 | `디스크 온도` | 주황 | 온도 기준 이상인 디스크가 있다 |
+| `컨테이너 중지` | 빨강 | 감시 대상 컨테이너가 실행 중이 아니거나 목록에 없다. Docker 를 읽지 못한 보고(`containers` 가 null 이고 `node` `docker` 오류)에서는 감시 대상 모두다 |
+| `재시작 반복` | 주황 | 상태가 `restarting` 이거나, 10분 안에 재시작 횟수가 3 이상 늘었다 |
+| `컨테이너 이상` | 주황 | 건강 검사가 `unhealthy` 다 |
+| `메모리 부족 종료` | 주황 | 마지막 종료가 메모리 부족(OOM)이다 |
 | `수집 오류` | 주황 | 수집 오류 중 `ERROR`·`NO_PERMISSION` 이 있다 |
 
 - 뱃지는 노드마다 같은 것을 한 번, 이 순서로 붙는다 (`badges`). 시계 오차가 60초를 넘으면 GPU 처럼 `시계 오차` 뱃지가 따로 붙는다.
+- 감시 대상은 관리자가 스토리지 상세의 컨테이너 표에서 켠다 (DB `storage_watched_containers`, 6장 '관리'). 이름으로 가리키므로 다시 만들어 ID 가 바뀐 컨테이너도 이어서 본다. 멈춘 컨테이너가 일부러 멈춘 것인지는 값만으로 알 수 없어서 감시 대상이 아니면 멈췄다고 뱃지를 붙이지 않는다. 컨테이너를 수집하지 않는 보고(옛 에이전트, `containers = false`, 첫 바퀴 전)로는 감시 대상을 판정하지 않는다.
+- 재시작 반복은 서버가 컨테이너 ID 마다 재시작 횟수가 바뀐 때를 메모리에 두고 본다. 10분 구간이 시작할 때의 횟수와 지금의 차이다. 서버를 다시 시작하면 처음부터 센다.
+- 컨테이너 줄마다 그 컨테이너의 뱃지(`flags`)와 건강(`level`: `컨테이너 중지` 면 위험, 그 밖의 뱃지면 주의)을 붙인다. 볼륨 표의 `containers` 는 컨테이너 마운트의 호스트 경로가 든 볼륨 중 마운트 위치가 가장 긴 것에 그 컨테이너를 붙인 것이다 (원격 파일시스템과 tmpfs 는 보지 않는다).
 
 #### 5분 버킷과 이력
 
@@ -690,8 +763,22 @@ GPU 의 열린 세션은 이 노드의 세션(실행 중·미확인)에 더해, 
 - 서버가 시작하면 GPU 노드 다음에 `storage_nodes` 의 행 전부를 마지막 보고(`last_report`)로 되살린다. 노드는 비활성화로 시작하고 마지막 값을 그대로 보인다. 열린 버킷은 없다. 로그에 `복원: 스토리지 노드 N (비활성화로 시작)` 이 남는다.
 - 마지막 보고를 지금 스키마로 읽을 수 없으면 `storage_nodes 행 <식별자> 의 마지막 보고를 읽을 수 없다: …` 를 남기고 행의 호스트명·IP·부팅 ID·에이전트 버전만으로 빈 보고를 만든다 (화면 이름과 순번은 남는다). 그것도 안 되면 그 행을 건너뛴다.
 - 복원된 노드의 연결 상태는 DB 의 마지막 수신 시각과 마지막 보고의 보고 주기로 계산한다.
-- 삭제(서버(노드) 탭, `runboard-server nodes remove`, `DELETE /api/v1/admin/nodes/{key}?kind=storage`)는 비활성화 노드만 된다. 보고 중이면 409 `보고 중인 노드는 지울 수 없다. 에이전트를 멈추고 '비활성화' 가 된 뒤에 지운다` 다. 열린 버킷을 먼저 쓰고, 노드 행과 터미널 접속 정보(`ssh_targets`)·그룹 배정(`group_nodes`)을 한 트랜잭션에서 지운다. 5분 버킷은 보존 기간까지 남는다.
-- 같은 에이전트가 다시 보고하면 새 `Storage_n` 으로 미배정으로 등록된다. 식별자가 같으면 지우기 전의 이력이 다시 보인다.
+- 삭제(서버(노드) 탭, `runboard-server nodes remove`, `DELETE /api/v1/admin/nodes/{key}?kind=storage`)는 비활성화 노드만 된다. 보고 중이면 409 `보고 중인 노드는 지울 수 없다. 에이전트를 멈추고 '비활성화' 가 된 뒤에 지운다` 다. 열린 버킷을 먼저 쓰고, 노드 행과 터미널 접속 정보(`ssh_targets`)·그룹 배정(`group_nodes`)·감시 대상 컨테이너(`storage_watched_containers`)를 한 트랜잭션에서 지운다. 5분 버킷은 보존 기간까지 남는다.
+- 같은 에이전트가 다시 보고하면 새 `Storage_n` 으로 미배정으로 등록되고 감시 대상도 없다. 식별자가 같으면 지우기 전의 이력이 다시 보인다.
+- 감시 대상은 서버가 시작할 때 DB 에서 읽어 메모리에 둔다.
+
+### 포트 현황
+
+노드마다 컨테이너가 연 포트와 호스트가 듣는 포트(2장 '포트 현황')를 표 한 벌로 만든다 (`server/runboard_server/ports.py`). 노드 상세(GPU·스토리지)의 `ports` 와 `GET /api/v1/ports` 가 이 표다 (6장 '포트').
+
+- 보관: GPU 노드는 에이전트가 새로 읽은 보고에만 실으므로 서버가 마지막 스냅숏(컨테이너, 듣는 포트, 포트 오류, 읽은 시각)을 메모리에 둔다. `containers`·`listen_ports` 가 다 null 인 보고는 스냅숏을 바꾸지 않고, 하나라도 있으면 통째로 바꾼다 (`listen_ports` 만 있고 `containers` 가 null 이면 Docker 를 읽지 못한 것이라 컨테이너 줄이 없어진다). DB 에는 쓰지 않으므로 서버를 다시 켜면 다음 스냅숏(30초 안)까지 포트가 없다. 스토리지 노드는 보고마다 실으므로 마지막 보고로 만든다.
+- 포트 오류: GPU 보고의 `errors` 중 범위 `node`, 항목 `docker`·`ports` 는 노드의 수집 오류에서 빼서 스냅숏에 둔다. GPU 의 `수집 오류` 뱃지와 건강을 흔들지 않는다. 스토리지 노드는 컨테이너 현황이 건강에 들어가므로 그대로 수집 오류다.
+- 줄: 컨테이너가 연 포트 하나가 한 줄이다. 멈춘(`running`·`paused` 가 아닌) 컨테이너가 잡아 둔 포트는 `stopped` 다. 듣는 포트 중 도는 컨테이너가 연 것과 같은 (주소, 포트, 프로토콜)은 뺀다 (`docker-proxy` 가 듣는 것). 이때 `0.0.0.0`·`::` 는 같은 '모든 주소', `127.0.0.1`·`::1` 은 같은 '로컬' 로 본다. 듣는 프로세스가 컨테이너에 든 것(호스트 네트워크 컨테이너. 스토리지 노드만 안다)은 그 컨테이너의 줄(컨테이너 안 포트 = 호스트 포트), 나머지는 호스트 줄이다. 포트·프로토콜·주소 순이다.
+- 범위: 묶인 주소가 루프백(127.0.0.0/8, `::1`, IPv4 대응 `::ffff:127.x`)이면 `local`, 아니면 `external` 이다. `external` 은 그 서버가 있는 망에서 닿는다는 뜻이고, 인터넷에서 닿는지(공유기의 포트포워딩·방화벽)는 모른다. Docker 가 연 포트는 `ufw` 규칙을 거치지 않으므로 호스트 방화벽을 켠 서버에서도 대개 열려 있다.
+- 소유자: 컨테이너 줄은 소유자 라벨(`owner.label_owner`) → 만든 계정(`runboard.launcher`. root 는 빼고) → 컨테이너명 규칙(중계를 거친 컨테이너는 빼고) → 공용 서비스(컨테이너명·이미지 패턴)의 담당자 순이다. 호스트 줄은 듣는 계정이 공용 서비스의 실행 계정이면 그 담당자, 등록 사용자·별칭이면 그 사용자다 (root 는 빼고). 근거는 `owner_source`(`label`·`launcher`·`container_rule`·`service`·`account`·`none`)다.
+- 카드의 `포트 N`(`port_count`)은 지금 열린(멈춘 컨테이너 것은 빼고) `external` 줄의 (포트, 프로토콜) 수다. 포트를 읽지 않는 노드(옛 에이전트, 둘 다 끔)는 null 이다.
+- 권한은 3장 '서버별 권한' 을 따른다. `보기` 수준이면 포트도 보이고, 보지 못하는 노드의 포트는 어느 응답에도 없다.
+- IPv4·IPv6 와 이어진 번호를 한 줄로 묶는 것은 웹이 한다 (7장 '포트').
 
 ### 로그인과 권한
 
@@ -1067,11 +1154,13 @@ GPU 에이전트(`runboard-agent run`)의 설정이다. 우선순위는 기본�
 | `idle_grace` | `RUNBOARD_IDLE_GRACE` | `--idle-grace` | `5.0` | 동작이 멈춘 뒤 빠른 보고를 유지하는 시간(초) |
 | `timeout` | `RUNBOARD_TIMEOUT` | — | `5.0` | 보고 요청의 시간 제한(초) |
 | `collector` | `RUNBOARD_COLLECTOR` | `--fake` | `nvml` | `nvml` 또는 `fake` |
+| `ports` | — | — | `true` | 포트 현황(Docker 컨테이너가 연 포트, 호스트가 듣는 포트)을 읽는다 (2장 '포트 현황') |
+| `ports_interval` | — | — | `30.0` | 그것을 읽는 간격(초). 새로 읽은 것은 다음에 보내는 보고에 한 번 싣는다 |
 | `[fake]` `gpu_count`, `churn`, `boot_id` | — | `--fake-gpus`, `--no-churn`, `--fake-boot-id` | `8`, `true`, 이름에서 생성 | 가짜 수집기 설정 |
 
 - TOML 의 `interval` 과 `RUNBOARD_INTERVAL` 은 `active_interval` 의 다른 이름이다. 같은 곳에 두 이름이 다 있으면 `active_interval` 을 쓴다.
 - 토큰은 `agent.toml`(root:runboard 0640)에 두어 프로세스 목록에 드러나지 않게 한다.
-- `active_interval`·`idle_interval`·`timeout` 은 0 보다 큰 유한한 수, `idle_grace` 는 0 이상의 유한한 수다. `nan`·`inf`·터무니없이 큰 값, 숫자 칸의 참·거짓, 표가 아닌 `fake` 는 설정 오류다. 빈 환경변수도 값으로 읽으므로 숫자 칸의 빈 값(`RUNBOARD_ACTIVE_INTERVAL=`)도 설정 오류다.
+- `active_interval`·`idle_interval`·`timeout`·`ports_interval` 은 0 보다 큰 유한한 수, `idle_grace` 는 0 이상의 유한한 수다. `nan`·`inf`·터무니없이 큰 값, 숫자 칸의 참·거짓, 표가 아닌 `fake` 는 설정 오류다. 빈 환경변수도 값으로 읽으므로 숫자 칸의 빈 값(`RUNBOARD_ACTIVE_INTERVAL=`)도 설정 오류다.
 - `install-agent.sh` 는 `agent.toml` 이 없을 때만 만든다. 다시 실행하며 준 `--server`·`--token`·`--node` 는 있는 파일을 바꾸지 않는다. 바꾸려면 파일을 고치고 `sudo systemctl restart runboard-agent` 한다.
 
 ### 스토리지 에이전트 설정
@@ -1092,11 +1181,18 @@ GPU 에이전트(`runboard-agent run`)의 설정이다. 우선순위는 기본�
 | `dir_usage_paths` | — | — | `[]` | `du` 로 사용량을 잴 디렉터리. 절대 경로이고 glob 을 쓸 수 있다. 비우면 재지 않는다 |
 | `dir_usage_interval` | — | — | `21600.0` | `du` 한 바퀴가 끝난 뒤 다음 바퀴까지의 간격(초) |
 | `exclude_mounts` | — | — | `[]` | 보고하지 않을 마운트 위치 (glob) |
+| `containers` | — | — | `true` | Docker 컨테이너 현황을 읽는다. 소켓이 없으면 조용히 건너뛴다 (2장 '컨테이너') |
+| `docker_socket` | — | — | `/var/run/docker.sock` | Docker 소켓 경로 (절대 경로) |
+| `containers_interval` | — | — | `30.0` | 컨테이너 목록·상태를 읽는 간격(초) |
+| `docker_df_interval` | — | — | `3600.0` | Docker 디스크 사용량을 잰 뒤 다음까지의 간격(초) |
+| `ports` | — | — | `true` | 호스트가 듣는 포트를 읽는다 (2장 '포트 현황') |
+| `ports_interval` | — | — | `30.0` | 듣는 포트를 읽는 간격(초) |
 | `[fake]` `degraded` | — | `--fake-degraded` | `false` | 가짜 수집기의 md 어레이를 degraded 로, 디스크 하나를 SMART 실패로 만든다 |
 
 - `start-storage-agent.sh` 는 처음 설치할 때만 `/etc/runboard/storage-agent.toml`(root 0600)을 만들고 위 키를 모두 적는다 (`node_id` 는 새 UUID, `--no-smart` 면 `smart = false`). 파일이 있으면 그대로 두므로 다시 실행하며 준 `--token`·`--node`·`--server`·`--no-smart` 는 적용되지 않는다. 바꾸려면 파일을 고치고 `sudo systemctl restart runboard-storage-agent` 한다.
 - 에이전트는 `smartctl`·`du` 때문에 root 로 돈다. 그래서 설정 파일은 root 만 읽는다.
-- `interval`·`timeout`·`smart_interval`·`dir_usage_interval` 은 0 보다 큰 유한한 수다 (터무니없이 큰 값도 설정 오류다). 노드 이름·식별자는 GPU 에이전트와 달리 시작할 때 검사한다.
+- `interval`·`timeout`·`smart_interval`·`dir_usage_interval`·`containers_interval`·`docker_df_interval`·`ports_interval` 은 0 보다 큰 유한한 수다 (터무니없이 큰 값도 설정 오류다).
+- 새 키(`containers` 부터 `ports_interval` 까지)가 없는 옛 설정 파일은 기본값으로 돈다 (켬). 노드 이름·식별자는 GPU 에이전트와 달리 시작할 때 검사한다.
 - 수집 내용과 SMART·zpool·du 의 동작은 2장 '스토리지 에이전트', 명령줄은 8장 'runboard-storage-agent' 에 있다.
 
 ### 설정 오류
@@ -1136,7 +1232,7 @@ GPU 에이전트는 노드 이름·식별자 형식을 시작할 때 보지 않�
 
 PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch 초 실수(`DOUBLE PRECISION`)이고 5분 구간 시작(`bucket_ts`)만 정수(`BIGINT`)다. 스토리지의 바이트 수도 `BIGINT` 다.
 
-![표 15개와 관계. 실선은 외래 키, 점선은 외래 키가 아닌 문자열 참조. 서버별 권한의 표 셋(groups·group_members·group_nodes)과 users.account_id 는 그림에 없다 (아래 '서버별 권한')](docs/img/db-schema.svg)
+![표 15개와 관계. 실선은 외래 키, 점선은 외래 키가 아닌 문자열 참조. 서버별 권한의 표 셋(groups·group_members·group_nodes)과 users.account_id, 감시 대상 표(storage_watched_containers)는 그림에 없다 (아래 '서버별 권한'·'스토리지 표')](docs/img/db-schema.svg)
 
 | 표 | 기본 키 | 인덱스·제약 | 비고 |
 |---|---|---|---|
@@ -1158,9 +1254,10 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 | `groups` | `id` | `name` UNIQUE | 그룹. `builtin` 은 '전체' 그룹 하나뿐이다 |
 | `group_members` | `(group_id, account_id)` | `account_id` | 그룹·계정을 지우면 함께 지워진다 (`ON DELETE CASCADE`) |
 | `group_nodes` | `(group_id, kind, node_key)` | `(kind, node_key)` | 그룹을 지우면 함께 지워진다. 노드는 문자열 참조다 |
+| `storage_watched_containers` | `(node_key, name)` | | 스토리지 노드의 감시 대상 컨테이너. 노드는 문자열 참조다 |
 
 - `uq_session_open_key` 는 `UNIQUE (gpu_uuid, boot_id, pid, proc_start_ts) WHERE status <> 'ended'` 다. 같은 프로세스에 열린 세션은 하나뿐이고, 끝난 세션은 같은 키가 여럿일 수 있다. 서버는 메모리에서도 같은 규칙을 지키고, 저장은 끝난 세션을 새 세션보다 먼저 쓴다 (3장 '작업과 세션' 의 저장 시점).
-- `gpu_samples`·`gpu_samples_5m` 의 `gpu_uuid`, `workloads`·`gpu_sessions` 의 `node`, `workloads.owner`, `storage_capacity_samples`·`storage_io_samples` 의 `node`, `ssh_targets` 의 `(kind, key)`, `group_nodes` 의 `(kind, node_key)` 는 외래 키가 아닌 문자열이다. 그래서 노드나 사용자를 지워도 이력은 남는다. `ssh_targets`·`group_nodes` 행은 서버가 노드를 지울 때 같은 트랜잭션에서 지운다.
+- `gpu_samples`·`gpu_samples_5m` 의 `gpu_uuid`, `workloads`·`gpu_sessions` 의 `node`, `workloads.owner`, `storage_capacity_samples`·`storage_io_samples` 의 `node`, `ssh_targets` 의 `(kind, key)`, `group_nodes` 의 `(kind, node_key)`, `storage_watched_containers` 의 `node_key` 는 외래 키가 아닌 문자열이다. 그래서 노드나 사용자를 지워도 이력은 남는다. `ssh_targets`·`group_nodes`·`storage_watched_containers` 행은 서버가 노드를 지울 때 같은 트랜잭션에서 지운다.
 - 계정(`accounts`)은 로그인과 권한에, 등록 사용자(`users`)는 작업 소유자 판정과 색에 쓴다. 관리자가 사용자에 계정을 이으면 `users.account_id` 에 둔다 (소유자 판정에는 쓰지 않는다).
 
 ### 계정과 세션
@@ -1244,6 +1341,17 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 - 원본 표와 집계 단계가 없다. 서버가 노드마다 열린 5분 구간을 메모리에 모았다가, 다음 구간의 보고가 오거나 tick 이 닫힌 구간(끝나고 `clock_skew_max_s` 가 지남)을 찾으면 쓴다. 서버를 끌 때도 열린 구간을 쓴다. 같은 구간을 다시 쓰면 덮어쓰므로, 같은 5분 안에 서버를 다시 켜면 그 구간은 다시 켠 뒤의 보고로 덮인다.
 - DB 에 쓰지 못하면(연결 끊김) 구간을 메모리에 둔 채 다음에 다시 쓰고, 그때의 보고는 500 이다. DB 가 받지 않는 값(BIGINT 를 넘는 바이트 수, NUL 이 든 마운트 위치)이면 그 구간 전체를 버리고 `스토리지 노드 <식별자> 의 5분 버킷(<시각>)을 쓰지 못해 버린다: …` 경고를 남긴다.
 
+`storage_watched_containers`:
+
+| 열 | 뜻 |
+|---|---|
+| `node_key` | 스토리지 노드 식별자 |
+| `name` | 컨테이너 이름. 128자. 다시 만들어 ID 가 바뀌어도 이어서 본다 |
+| `added_ts`, `added_by` | 켠 시각과 관리자의 아이디 |
+
+- 관리 API `PUT /api/v1/admin/nodes/{key}/watched-containers` 가 고치고(남는 이름의 켠 시각·사람은 그대로), 서버는 시작할 때 읽어 메모리에 둔다. 노드를 지우면 노드 행과 한 트랜잭션에서 지운다.
+- 포트 현황은 표가 없다 (메모리만, 3장 '포트 현황').
+
 ### 터미널 접속 정보
 
 `ssh_targets`:
@@ -1263,6 +1371,7 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 
 - Alembic 은 쓰지 않는다. 서버가 시작할 때 `Base.metadata.create_all` 로 없는 표를 만들고, 이어서 `Repository._migrate` 가 빠진 열(`nodes.hostname`, `nodes.display_name`, `nodes.seq`, `gpu_samples.occupied`)과 인덱스를 더하고, 옛 `uq_session_key` 유일 제약과 `account_mappings` 표가 있으면 지운다. 따로 실행할 마이그레이션 명령은 없다. `runboard-server accounts` 도 DB 에 붙을 때 같은 일을 한다.
 - 서버별 권한의 표 셋(`groups`, `group_members`, `group_nodes`)도 `create_all` 이 만들고, `users.account_id` 는 `_ADDED_COLUMNS` 가 `ADD COLUMN … REFERENCES accounts(id) ON DELETE SET NULL` 로 더하며 유일 인덱스 `uq_users_account` 는 인덱스 확인 단계가 만든다. 처음 뜰 때의 '전체' 그룹은 3장 '서버별 권한' 에 있다.
+- 감시 대상 표(`storage_watched_containers`)도 `create_all` 이 만든다. 옛 DB 로 올리면 빈 표 하나만 생긴다. 보고의 새 필드(`containers`·`docker`·`listen_ports`)는 선택이라 옛 에이전트의 보고와 마지막 보고(`storage_nodes.last_report`)도 그대로 읽는다.
 - 로그인·스토리지·터미널의 표 6개(`accounts`, `auth_sessions`, `storage_nodes`, `storage_capacity_samples`, `storage_io_samples`, `ssh_targets`)는 `create_all` 이 인덱스·외래 키와 함께 만든다. 기존 표는 바꾸지 않는다. 이 기능들이 없던 버전의 DB 로 올려 확인했다: 표 6개만 생기고 노드 이름·순번, 열린 작업·세션, 등록 정보·공지, 이력이 그대로 이어진다. 이전 버전으로 되돌려도 새 표는 무시된다.
 - 올린 직후에는 계정이 없다. 가입한 계정을 올려 줄 관리자가 없으므로 첫 관리자를 만든다 (9장 '첫 관리자').
 - 열 형식을 바꾸거나 열을 지우는 일은 하지 않는다. 그런 변경은 손으로 한다. DB 계정에는 표와 인덱스를 만들 권한이 있어야 한다.
@@ -1368,17 +1477,20 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 
 보고 본문은 `common/runboard_common/schemas.py` 의 모델이다. 수집할 수 없는 값은 null 로 온다. 서버는 평균·최댓값·활동 판정에서 null 을 빼고 계산한다.
 
-`NodeReport`: `schema_version`(정수, 기본 1), `node`(`NodeInfo`), `gpus`(`GpuReport` 목록), `errors`(`ReportError` 목록: `scope`, `item`, `code`, `message`. 2장 '실패 처리').
+`NodeReport`: `schema_version`(정수, 기본 1), `node`(`NodeInfo`), `gpus`(`GpuReport` 목록), `errors`(`ReportError` 목록: `scope`, `item`, `code`, `message`. 2장 '실패 처리'), `containers`(`ContainerBrief` 256개까지, 선택), `listen_ports`(`ListenPort` 2048개까지, 선택). 뒤의 둘은 포트 현황이고 에이전트가 새로 읽은 보고에만 싣는다 (2장 '포트 현황'). null 은 이번 보고에서 읽지 않음, 빈 목록은 없음이다. 포트 합(컨테이너 포트 + 듣는 포트)이 2048 을 넘으면 422 다.
 
 | 모델 | 필드 |
 |---|---|
 | `NodeInfo` | `name`(1~64자, `^[A-Za-z0-9._-]+$`), `node_id`(64자 이하, `^[A-Za-z0-9._:-]+$`, 선택), `ip`, `boot_id`(필수), `driver_version`, `cuda_version`, `agent_version`(필수), `measured_ts`(필수), `report_interval_s`(0 초과, 선택), `cpu_percent`, `mem_used_mb`, `mem_total_mb` |
 | `GpuReport` | `index`(0 이상), `uuid`(필수), `name`, `mem_total_mb`, `mem_used_mb`, `util_gpu`·`util_mem`(0~100), `temp_c`, `power_w`, `power_limit_w`, `mig_enabled`(기본 `false`), `processes` |
 | `ProcessReport` | `pid`(1 이상), `ppid`, `pgid`, `type`(`C`·`G`·`C+G`), `mem_used_mb`, `util_sm`(0~100), `exec_username`, `exec_uid`, `cmdline`(200자 이하), `proc_start_ts`, `container`(`id` 12자 이상, `name`, `image`, `labels`) |
+| `ContainerBrief` | `id`(12~64자), `name`(1~128자), `image`(256자 이하), `state`(16자 이하), `network_mode`(64자 이하), `compose_project`·`compose_service`(128자 이하), `labels`(16개까지, 키 128자·값 256자 이하), `ports`(`PortBinding` 256개까지) |
+| `PortBinding` | `host_ip`(64자 이하), `host_port`·`container_port`(1~65535), `protocol`(`tcp`·`udp`·`sctp`) |
+| `ListenPort` | `address`(64자 이하), `port`(1~65535), `protocol`(`tcp`·`udp`), `uid`, `user`(32자 이하), `pid`, `command`(64자 이하), `container_id`(12~64자) |
 
 스토리지 보고 본문은 `common/runboard_common/storage.py` 의 모델이다. 수집할 수 없는 값은 null 이고 사유는 `errors` 에 있다 (2장 '스토리지 에이전트'). 속도(`…_bps`, `…_iops`)는 직전 수집과의 차이로 구하므로 첫 보고에서는 null 이다. 바이트 수·개수·속도는 0 이상이다.
 
-`StorageReport`: `schema_version`(정수, 기본 1), `node`(`StorageNodeInfo`), `volumes`(512개까지), `disks`(256), `arrays`(64), `nets`(64), `dirs`(256), `errors`(`ReportError`, 256). 목록이 상한을 넘으면 422 다. 에이전트는 미리 잘라 내고 `errors` 에 (`node`, `limit`) 를 남긴다. 서버는 `errors` 의 글자를 200자에서 자른다.
+`StorageReport`: `schema_version`(정수, 기본 1), `node`(`StorageNodeInfo`), `volumes`(512개까지), `disks`(256), `arrays`(64), `nets`(64), `dirs`(256), `errors`(`ReportError`, 256), `containers`(`ContainerReport` 256개까지, 선택), `docker`(`DockerInfo`, 선택), `listen_ports`(`ListenPort` 2048개까지, 선택). 뒤의 셋이 null 이면 수집하지 않음, 빈 목록은 없음이다. 포트 합은 2048 까지다. 목록이 상한을 넘으면 422 다. 에이전트는 미리 잘라 내고 `errors` 에 (`node`, `limit`) 를 남긴다. 서버는 `errors` 의 글자를 200자에서 자른다.
 
 | 모델 | 필드 |
 |---|---|
@@ -1388,6 +1500,9 @@ PostgreSQL 15 이상, 드라이버는 psycopg 3 이다. 시각은 전부 epoch �
 | `ArrayReport` | `name`(1~64자), `kind`(`md`·`zfs`), `level`(32자 이하, RAID 수준), `state`(32자 이하), `healthy`, `size_bytes`, `used_bytes`(zfs), `devices`·`failed_devices`(128개까지, 이름 1~64자), `sync_action`(32자 이하), `sync_pct`(0~100) |
 | `NetReport` | `name`(1~64자), `rx_bps`, `tx_bps`, `speed_mbps`, `up` |
 | `DirUsage` | `path`(1~256자), `used_bytes`, `measured_ts`, `error`(200자 이하) |
+| `ContainerReport` | `ContainerBrief` 에 `health`(`starting`·`healthy`·`unhealthy`), `created_ts`, `started_ts`, `finished_ts`, `exit_code`, `oom_killed`, `restart_count`, `restart_policy`(32자 이하), `mounts`(`ContainerMount` 32개까지), `cpu_pct`(코어 하나 = 100), `mem_used_bytes`, `mem_limit_bytes`, `read_bps`, `write_bps` 를 더한 것 |
+| `ContainerMount` | `type`(16자 이하), `source`·`destination`(256자 이하), `name`(128자 이하), `readonly` |
+| `DockerInfo` | `version`(32자 이하), `api_version`(16자 이하), `images_bytes`, `containers_bytes`, `volumes_bytes`, `build_cache_bytes`, `df_measured_ts` |
 
 ### 조회
 
@@ -1443,9 +1558,11 @@ DB 를 읽는다. 이용자 이상만 본다.
 | 모델 | 필드 |
 |---|---|
 | 요약 (`StorageSummary`) | `nodes`, `nodes_offline`, `nodes_warn`, `nodes_crit`, `size_bytes`, `used_bytes`, `free_bytes`. 비활성화 노드도 마지막 값으로 센다 |
-| 노드 (`StorageNodeOut`) | `kind`(늘 `storage`), `key`, `display_name`, `hostname`, `node_id`, `ip`, `conn_status`, `last_received_ts`, `last_measured_ts`, `age_s`, `report_interval_s`, `clock_skew_s`, `clock_skew_flag`, `boot_id`, `agent_version`, `os`, `kernel`, `uptime_s`, `cpu_percent`, `load_1m`, `mem_used_mb`, `mem_total_mb`, `size_bytes`·`used_bytes`·`free_bytes`(용량 행 합계), `used_pct`, `read_bps`·`write_bps`(디스크 합), `rx_bps`·`tx_bps`(NIC 합), `health`, `badges`, `errors`, `capacity`, `volumes`, `disks`, `arrays`, `nets`, `dirs`, `access`(이 계정의 수준) |
+| 노드 (`StorageNodeOut`) | `kind`(늘 `storage`), `key`, `display_name`, `hostname`, `node_id`, `ip`, `conn_status`, `last_received_ts`, `last_measured_ts`, `age_s`, `report_interval_s`, `clock_skew_s`, `clock_skew_flag`, `boot_id`, `agent_version`, `os`, `kernel`, `uptime_s`, `cpu_percent`, `load_1m`, `mem_used_mb`, `mem_total_mb`, `size_bytes`·`used_bytes`·`free_bytes`(용량 행 합계), `used_pct`, `read_bps`·`write_bps`(디스크 합), `rx_bps`·`tx_bps`(NIC 합), `health`, `badges`, `errors`, `capacity`, `volumes`, `disks`, `arrays`, `nets`, `dirs`, `container_summary`(컨테이너를 수집하지 않으면 null), `containers`(상세에서만), `watched_missing`(상세에서만), `docker`, `port_count`, `ports_read_ts`, `ports`(상세에서만), `access`(이 계정의 수준) |
+| 컨테이너 (`StorageContainerOut`) | `ContainerReport` 에 `launcher`(만든 계정), `watched`(감시 대상), `restarts_recent`(최근 10분에 늘어난 재시작 횟수), `flags`(이 컨테이너의 뱃지), `level`(`flags` 로 정한 건강) 을 더한 것 |
+| 컨테이너 요약 (`StorageContainerSummary`) | `total`, `running`, `stopped`(실행 중이 아닌 것 모두), `watched`(감시 대상 수, 목록에 없는 것 포함), `watched_down`(실행 중임을 확인하지 못한 감시 대상 수), `flagged`(뱃지가 붙은 컨테이너 수) |
 | 용량 행 (`StorageCapacityOut`) | `id`(볼륨은 마운트 위치, ZFS 풀은 `zfs:<풀>`), `label`(마운트 위치 또는 풀 이름), `kind`(`volume`·`zfs_pool`), `device`, `fstype`, `used_bytes`, `free_bytes`, `size_bytes`(used + free), `used_pct`, `inodes_pct`(볼륨만), `readonly`, `health` |
-| 볼륨 (`StorageVolumeOut`) | `VolumeReport` 에 `used_pct`, `inodes_pct`, `health` 를 더한 것 |
+| 볼륨 (`StorageVolumeOut`) | `VolumeReport` 에 `used_pct`, `inodes_pct`, `health`, `containers`(그 볼륨의 경로를 마운트한 컨테이너 이름. 상세에서만) 를 더한 것 |
 | 디스크·어레이 (`StorageDiskOut`, `StorageArrayOut`) | `DiskReport`·`ArrayReport` 에 `health` 를 더한 것. 어레이의 `level` 은 RAID 수준 그대로다 |
 | 이력 (`StorageHistoryOut`) | `key`, `display_name`, `range`, `step_s`(300 또는 3600), `from_ts`, `to_ts`, `capacity`(`id`, `label`, `points`), `io`(점 목록) |
 | 용량 점 | `ts`(칸 시작, 정수), `used_bytes`, `free_bytes`, `size_bytes`, `used_pct`. 칸의 마지막 값이다 (1시간 칸은 그 안의 가장 늦은 5분 구간) |
@@ -1455,6 +1572,22 @@ DB 를 읽는다. 이용자 이상만 본다.
 - `health` 는 `ok`·`warn`·`crit` 이다 (화면의 양호·주의·위험). `badges` 는 화면에 그대로 쓰는 한국어 글자다.
 - `capacity` 는 볼륨(보고 순서) 다음에 ZFS 풀이고, `volumes` 에는 ZFS 데이터셋까지 보고 순서대로 나온다. `disks`·`arrays`·`nets`·`dirs` 도 보고 순서 그대로다.
 - 이력의 `capacity` 에는 범위 안에 샘플이 하나라도 있는 용량 행만 `id` 순으로 나온다. 데이터가 없는 칸은 값이 null 인 점이다. 닫힌 구간은 다음 구간의 보고나 tick 이 쓰므로 그 사이에는 마지막 칸이 비어 있을 수 있다.
+- 컨테이너 목록·감시 대상 중 없는 이름·포트 표·볼륨의 `containers` 는 노드 상세(`/nodes/{key}`)에서만 채운다. 개요는 5초마다 모든 노드를 읽으므로 요약(`container_summary`, `port_count`)만 싣는다. `containers` 는 보고 순서 그대로다.
+
+### 포트
+
+볼 수 있는 모든 서버의 포트 현황이다. 이용자 이상만 보고 그 계정이 볼 수 있는 노드만 담는다. 메모리만 읽는다. 줄의 규칙은 3장 '포트 현황' 에 있다.
+
+| 메서드·경로 | 응답 |
+|---|---|
+| `GET /api/v1/ports` | `generated_ts`, `nodes`: 볼 수 있는 노드 전부. GPU 노드(대시보드 순서) 다음에 스토리지 노드(처음 본 순서) |
+
+| 모델 | 필드 |
+|---|---|
+| 노드 (`PortNodeOut`) | `kind`(`gpu`·`storage`), `key`, `display_name`, `hostname`, `ip`, `conn_status`, `collected`(포트 스냅숏이 있는가. 옛 에이전트이거나 아직 읽지 않았으면 false), `read_ts`(읽은 시각, 에이전트 시계), `errors`(Docker·듣는 포트를 읽다 난 오류), `port_count`, `ports` |
+| 줄 (`PortOut`) | `address`, `port`(호스트 포트), `protocol`, `scope`(`external`·`local`), `source`(`container`·`host`), `stopped`(멈춘 컨테이너가 잡아 둔 포트), `container_id`, `container_name`, `image`, `state`(컨테이너 상태), `container_port`, `network_mode`, `compose_project`, `compose_service`, `launcher`, `owner`, `owner_display`, `owner_source`, `user`(듣는 계정), `pid`, `command`(듣는 프로세스 이름) |
+
+- GPU 노드 상세(`GET /api/v1/nodes/{key}`)에도 `port_count`, `ports_read_ts`, `ports`(포트 표), `ports_errors` 가 있다. 개요(`/overview`)에는 `port_count`·`ports_read_ts` 만 있고 `ports` 는 null, `ports_errors` 는 빈 목록이다.
 
 ### 터미널
 
@@ -1558,6 +1691,7 @@ WebSocket 주소는 `ws://<서버>:55400/api/v1/terminal/<kind>/<key>/ws` 다. �
 | `PUT /nodes/{key}/ssh` | `{"host": <주소 또는 null>, "port": <포트 또는 null>}` | 200 노드 요약 | 404, 422 |
 | `POST /nodes/{key}/ssh-key` | | 200 노드 요약 (`ssh_fingerprint` 에 등록한 지문) | 404, 502 `호스트 키를 가져오지 못했다: <사유>` |
 | `DELETE /nodes/{key}/ssh-key` | | 204 | 404 |
+| `PUT /nodes/{key}/watched-containers` | `{"names": [<컨테이너 이름>, …]}`. 256개까지, 이름 128자 이하, 앞의 `/` 는 떼고 같은 이름은 한 번 | 200 `{"names": [<이름 순>]}`. 감시 대상을 이것으로 바꾼다. 지금 목록에 없는 이름도 받는다 | 404 스토리지 노드가 없다 (GPU 노드도 404), 422 빈 이름·제어 문자 |
 | `GET /groups` | | 200 그룹 목록. '전체' 그룹이 먼저, 그다음 이름 순 | |
 | `POST /groups` | `name`, `note` | 201 그룹 | 409 같은 이름(대소문자 무시), 422 |
 | `PUT /groups/{id}` | `name`, `note` | 200 그룹 | 404, 409 같은 이름·'전체' 그룹의 이름 변경, 422 |
@@ -1612,7 +1746,7 @@ WebSocket 주소는 `ws://<서버>:55400/api/v1/terminal/<kind>/<key>/ws` 다. �
 
 웹 화면은 서버가 `/` 에서 함께 내보내는 React 단일 페이지 앱이다. 화면마다 주소가 있어 그대로 공유하거나 새로 고칠 수 있다. `/login` 밖의 화면은 로그인해야 보이고, 보이는 화면은 역할(대기자·이용자·관리자)에 따라 다르다. 시각은 브라우저의 시간대로 24시간제로 적고, 수집하지 못한 값은 `—` 로 적는다.
 
-![화면과 주소, 이동 경로. /login 밖의 화면은 로그인과 승인을 거쳐야 보이고 /admin 은 관리자만 연다](docs/img/web-routes.svg)
+![화면과 주소, 이동 경로. /login 밖의 화면은 로그인과 승인을 거쳐야 보이고 /admin 은 관리자만 연다. 전체 포트(/ports)는 그림에 없다 (아래 표)](docs/img/web-routes.svg)
 
 ### 화면과 주소
 
@@ -1621,12 +1755,13 @@ WebSocket 주소는 `ws://<서버>:55400/api/v1/terminal/<kind>/<key>/ws` 다. �
 | `/login` | 로그인·회원가입. 헤더가 없다 | 로그인하지 않은 채 다른 주소를 열면 이리로 온다 |
 | `/` | GPU 대시보드: 범례, 노드 카드, GPU 행 | 헤더의 로고·제목이나 `GPU 서버` 버튼 |
 | `/gpus` | 전체 GPU 표 | 범례 줄의 `표로 보기`, 노드 상세의 `전체 GPU 표` |
-| `/nodes/<식별자>` | 노드 상세: 정보, GPU 표, 작업 표, 이력 차트 | GPU 카드·표·작업 상세의 노드 이름, 관리 서버(노드) 탭 |
+| `/nodes/<식별자>` | 노드 상세: 정보, GPU 표, 작업 표, 포트 표, 이력 차트 | GPU 카드·표·작업 상세의 노드 이름, 관리 서버(노드) 탭 |
 | `/users` | 사용자 목록 | 화면 안에 링크가 없다. 주소를 직접 연다 |
 | `/users/<사용자 이름>` | 사용자 상세. `/users/_unknown` 은 소유자 미확인 작업 묶음 | GPU 행·작업 표의 소유자, 사용자 목록, 관리 사용자 탭 |
 | `/workloads/<작업 ID>` | 작업 상세와 세션 표 | GPU 행·작업 표의 작업 이름 |
 | `/storage` | 스토리지 대시보드: 요약 줄, 스토리지 노드 카드 | 헤더의 `스토리지` 버튼 |
-| `/storage/<식별자>` | 스토리지 상세: 정보, 용량·볼륨·RAID·디스크·네트워크·디렉터리 표, 이력 차트 | 스토리지 카드의 노드 이름과 `외 n개`, 관리 서버(노드) 탭 |
+| `/storage/<식별자>` | 스토리지 상세: 정보, 용량·볼륨·RAID·디스크·네트워크·디렉터리·컨테이너·포트 표, 이력 차트 | 스토리지 카드의 노드 이름과 `외 n개`, 관리 서버(노드) 탭 |
+| `/ports` | 전체 포트: 볼 수 있는 모든 서버의 포트 표 | 헤더의 `포트` 버튼 |
 | `/terminal/<종류>/<식별자>` | 노드 터미널 창. `<종류>` 는 `gpu` 또는 `storage`. 헤더가 없다 | 카드 머리의 터미널 아이콘, 노드 상세·스토리지 상세의 `터미널` 버튼 (새 창) |
 | `/manual` | 메뉴얼: README.md 의 내용 | 헤더의 `메뉴얼` 버튼, `/users/_unknown` 의 안내 |
 | `/admin` | 관리 | 헤더의 `관리` 버튼 (관리자에게만 보인다) |
@@ -1643,19 +1778,20 @@ WebSocket 주소는 `ws://<서버>:55400/api/v1/terminal/<kind>/<key>/ws` 다. �
 
 | 매개변수 | 화면 | 값 |
 |---|---|---|
-| `q` | `/`, `/gpus`, `/storage` | 헤더 검색어 |
-| `sort` | `/gpus` | 정렬 열. 앞에 `-` 를 붙이면 내림차순 (`?sort=-temp`) |
+| `q` | `/`, `/gpus`, `/storage`, `/ports` | 헤더 검색어 |
+| `sort` | `/gpus`, `/ports` | 정렬 열. 앞에 `-` 를 붙이면 내림차순 (`?sort=-temp`). `/ports` 는 `node`·`port`·`owner` |
+| `local` | `/ports` | `1` 이면 로컬 포트도 보인다 |
 | `range` | `/nodes/<식별자>`, `/storage/<식별자>` | 이력 기간 `24h`(기본) 또는 `7d` |
 | `tab` | `/admin` | `accounts`(기본), `users`, `services`, `nodes`, `notices` |
 | `next` | `/login` | 로그인한 뒤 갈 주소. 이 사이트 안의 경로만 받고 아니면 `/` 다 |
 
 ### 헤더와 공지 배너
 
-- 헤더: KETI 로고와 제목(누르면 `/`), 메뉴 버튼 `GPU 서버`·`스토리지`·`메뉴얼`·`관리`(관리자에게만), 검색창, `연결된 노드 N / M`, 오른쪽 끝에 내 이름(누르면 내 정보). 로그인 화면·승인 대기 화면·터미널 창에는 헤더가 없다.
-- 메뉴 버튼은 지금 화면이 속한 것이 accent 색으로 찬다. `/storage` 와 `/storage/<식별자>` 는 `스토리지`, `/manual` 은 `메뉴얼`, `/admin` 은 `관리` 다. 내 정보에서는 메뉴 대신 내 이름이 굵어지고, 그 밖의 화면(`/`, `/gpus`, 노드·사용자·작업 상세, 없는 주소)은 `GPU 서버` 다.
+- 헤더: KETI 로고와 제목(누르면 `/`), 메뉴 버튼 `GPU 서버`·`스토리지`·`포트`·`메뉴얼`·`관리`(관리자에게만), 검색창, `연결된 노드 N / M`, 오른쪽 끝에 내 이름(누르면 내 정보). 로그인 화면·승인 대기 화면·터미널 창에는 헤더가 없다.
+- 메뉴 버튼은 지금 화면이 속한 것이 accent 색으로 찬다. `/storage` 와 `/storage/<식별자>` 는 `스토리지`, `/ports` 는 `포트`, `/manual` 은 `메뉴얼`, `/admin` 은 `관리` 다. 내 정보에서는 메뉴 대신 내 이름이 굵어지고, 그 밖의 화면(`/`, `/gpus`, 노드·사용자·작업 상세, 없는 주소)은 `GPU 서버` 다.
 - 대기 중인 가입 신청이나 미배정 노드가 있으면 `관리` 버튼에 그 둘을 더한 수가 호박색 칩으로 붙는다 (관리 `계정` 탭 이름에는 가입 신청 수, `서버(노드)` 탭 이름에는 미배정 노드 수가 붙는다). 관리자의 계정 정보를 60초마다 다시 읽어 맞춘다.
 - `연결된 노드 N / M`: 스토리지 화면에서는 스토리지 노드, 그 밖의 화면에서는 GPU 노드의 수다. N 은 정상·지연, M 은 비활성화까지 센 수다. 헤더는 overview 를 하나만 읽고(스토리지 화면이면 `/api/v1/storage/overview` 5초, 그 밖에는 `/api/v1/overview` 1초) 공지 배너도 같은 응답으로 그린다.
-- 검색: 검색어는 주소의 `?q=` 에 둔다. 전체 GPU 표에서는 그 자리에서 거르고(정렬은 그대로), 스토리지 화면에서 치면 스토리지 대시보드로, 그 밖의 화면(메뉴얼·관리·내 정보 포함)에서 치면 GPU 대시보드로 간다.
+- 검색: 검색어는 주소의 `?q=` 에 둔다. 전체 GPU 표와 전체 포트에서는 그 자리에서 거르고(정렬은 그대로), 스토리지 화면에서 치면 스토리지 대시보드로, 그 밖의 화면(메뉴얼·관리·내 정보 포함)에서 치면 GPU 대시보드로 간다.
   - GPU: GPU 한 장마다 노드의 화면 이름·호스트명·식별자와 그 GPU 의 작업 이름·소유자·실행 계정·컨테이너명·프로젝트·명령어를 대소문자 무시 부분 일치로 본다. 빈 GPU 는 노드 이름으로만 걸린다. 대시보드는 맞는 GPU 행만 남기고 맞는 행이 없는 카드는 숨긴다.
   - 스토리지: 노드의 화면 이름·호스트명·식별자와 볼륨(ZFS 데이터셋 포함)의 마운트 위치·장치를 같은 방식으로 보고, 맞지 않는 카드를 통째로 숨긴다.
   - 맞는 것이 없으면 `검색 결과가 없습니다.` 옆에 같은 검색어로 다른 대시보드를 여는 링크(`스토리지에서 찾기`, `GPU 서버에서 찾기`)가 붙는다.
@@ -1764,11 +1900,12 @@ GPU 뱃지(`지연`, `낮은 활동`, `수집 불가`, `온도`, `수집 오류`
 
 ### 노드 상세
 
-![노드 상세. 정보 칸, GPU 표, 작업 표 아래에 GPU 마다 24시간 이력 차트가 있다](docs/img/node-detail.png)
+![노드 상세. 정보 칸, GPU 표, 작업 표, 포트 표 아래에 GPU 마다 24시간 이력 차트가 있다](docs/img/node-detail.png)
 
 - 제목 줄: 화면 이름, 호스트명, 연결 상태, `마지막 보고 N초 전`, `터미널` 버튼(아래 '터미널 창'). 정보 칸: 호스트명, 식별자, IP, 드라이버 / CUDA, 에이전트 버전, CPU, RAM, 부팅 ID(앞 8자리), 시계 오차, 보고 주기. 수집 오류가 있으면 `수집 오류·미지원 항목` 상자에 `<범위> <항목>: <코드> — <메시지>` 로 한 줄씩 적는다.
 - `GPU` 표: 번호, 모델(MIG 면 `MIG`), 사용률, 메모리, 온도, 전력(현재 / 한도 W), 점유(`비어 있음`·`사용 중`·`서비스 상주`), 활동(`연산 중`·`낮은 활동`·`수집 불가`), 건강(`양호`·`온도 경고`·`수집 오류`), 작업(`<소유자> · <작업 이름> <메모리 GB>` 와 뱃지). 제목 옆에 `전체 GPU 표` 링크가 있다.
 - `작업` 표: 이 노드의 열린 작업을 먼저 시작한 것부터. 작업(이름, 아래에 프로젝트), 유형, 소유자(이름과 판정 근거), GPU(`[0] [1]`), 상태, 경과, 메모리, 명령어.
+- `포트` 표: 이 노드의 포트 현황 (아래 '포트' 의 표와 같고 로컬 포트도 보인다). 제목 아래에 `N초 전 읽음` 과 포트를 읽다 난 오류를 적는다. 포트를 읽지 않는 노드(옛 에이전트)는 이 표가 없다.
 
 #### 이력 차트
 
@@ -1818,7 +1955,7 @@ GPU 뱃지(`지연`, `낮은 활동`, `수집 불가`, `온도`, `수집 오류`
 
 ### 스토리지 대시보드
 
-![스토리지 대시보드. 노드 카드마다 용량 행, RAID·풀 줄, 디스크·속도 줄이 있다](docs/img/storage.png)
+![스토리지 대시보드. 노드 카드마다 용량 행, RAID·풀 줄, 디스크·컨테이너·포트·속도 줄이 있다](docs/img/storage.png)
 
 스토리지 노드(2장 '스토리지 에이전트')마다 카드 하나다. 건강과 뱃지의 판정 규칙은 3장 '스토리지 노드' 에 있다.
 
@@ -1829,20 +1966,20 @@ GPU 뱃지(`지연`, `낮은 활동`, `수집 불가`, `온도`, `수집 오류`
 | 카드 첫 줄 | 호스트명, IP, CPU, RAM, 노드 뱃지, 시계 오차가 크면 `시계 오차` |
 | 용량 행 | 건강이 나쁜 행부터 6줄까지 (아래) |
 | RAID·풀 | 소프트웨어 RAID(md)와 ZFS 풀마다 이름, 수준, 상태, 건강(`양호`·`주의`·`위험`), 고장 장치(`고장 sdc1`, 빨강), 진행 중인 동기화와 진행률(`재동기화 12.3%`. 그 밖에 `복구`·`검사`·`수리`·`재구성`·`스크럽`·`리실버`) |
-| 아래 줄 | `디스크 N개`, `최고 온도 NN°C`, `이상 N`(주의 디스크가 있으면 주황, 위험 디스크가 있으면 빨강), 노드 전체의 디스크 `읽기`·`쓰기`, 네트워크 `수신`·`송신` |
+| 아래 줄 | `디스크 N개`, `최고 온도 NN°C`, `이상 N`(주의 디스크가 있으면 주황, 위험 디스크가 있으면 빨강), `컨테이너 N (중지 M)`(감시 대상이 멈췄으면 빨강, 뱃지가 붙은 컨테이너가 있으면 주황. 컨테이너를 수집하지 않으면 없다), `포트 N`(지금 밖에 연 포트 수), 노드 전체의 디스크 `읽기`·`쓰기`, 네트워크 `수신`·`송신` |
 
 - 용량 행은 ZFS 가 아닌 볼륨마다 한 줄, ZFS 는 풀마다 한 줄이다 (데이터셋은 상세의 볼륨 표에만 있다). 마운트된 데이터셋 없이 zvol 만 쓰는 풀도 한 줄이다. 원격 파일시스템(NFS·SMB 등)은 없다. 칸은 이름(마운트 위치 또는 풀 이름), 장치·형식(`/dev/md0 · xfs`, 풀은 `ZFS 풀`), 막대, `사용 / 크기`, 사용률이다. 잘린 이름·장치는 마우스를 올리면 다 보인다.
 - 순서는 위험, 주의, 양호 순이고 같은 건강이면 큰 것부터다. 6줄이 넘으면 `외 n개` 가 붙고 누르면 스토리지 상세로 간다. 용량 행이 없으면 `볼륨 없음` 이다.
 - 막대 색은 그 행의 건강이다: 양호 accent(파랑), 주의 주황, 위험 빨강. 주의·위험 행은 사용률 숫자도 그 색으로 굵게 적는다. 읽기 전용이거나 inode 사용률이 용량 사용률보다 높아 색이 바뀐 행은 장치 칸 앞에 `읽기 전용`, `inode NN%` 를 적는다.
 - 크기는 사용 + 남은 용량이라 예약 블록이 빠진다 (`df` 와 같다). 용량은 2진 단위(1 KB = 1024 B)이고 100 이상은 정수, 그 아래는 소수 한 자리다. 두 값의 단위가 같으면 앞 단위를 뺀다 (`19.9 / 21.8 TB`, `277 MB / 1.8 GB`). 사용률은 반올림하지 않고 버린다 (94.6% 는 `94%`). 주의·위험 임계값에 닿지 않은 값이 닿은 것처럼 보이지 않게 한다.
-- 노드 뱃지는 빨강 `용량 부족`, `어레이 이상`, `디스크 고장`, 주황 `용량 주의`, `읽기 전용`, `디스크 주의`, `디스크 온도`, `수집 오류`, 중립 `동기화 중` 이다.
+- 노드 뱃지는 빨강 `용량 부족`, `어레이 이상`, `디스크 고장`, `컨테이너 중지`, 주황 `용량 주의`, `읽기 전용`, `디스크 주의`, `디스크 온도`, `재시작 반복`, `컨테이너 이상`, `메모리 부족 종료`, `수집 오류`, 중립 `동기화 중` 이다. GPU 카드의 요약 줄에도 `포트 N` 이 있다.
 - 비활성화 노드의 카드는 흐리게 그리고 마지막 값을 둔다.
 - 검색은 위 '헤더와 공지 배너', 고정·접기는 위 '카드 고정과 접기' 에 있다. 노드가 없으면 `노드가 없습니다.`, 맞는 카드가 없으면 `검색 결과가 없습니다.` 와 `GPU 서버에서 찾기` 링크를 보인다.
 - 5초마다 새로 읽는다. 스토리지 에이전트는 기본으로 10초마다 보고한다.
 
 ### 스토리지 상세
 
-![스토리지 상세. 정보 칸, 용량·볼륨·RAID·풀·디스크·네트워크·디렉터리 표 아래에 7일 이력 차트가 있다](docs/img/storage-detail.png)
+![스토리지 상세. 정보 칸, 용량·볼륨·RAID·풀·디스크·네트워크·디렉터리·컨테이너·포트 표 아래에 7일 이력 차트가 있다](docs/img/storage-detail.png)
 
 - 제목 줄: 화면 이름, 호스트명, 연결 상태, `마지막 보고 N초 전`, `터미널` 버튼, 노드 뱃지, `시계 오차`. 정보 칸: 호스트명, 식별자, IP, OS, 커널, 가동 시간, 에이전트 버전, CPU, 부하(1분 평균), RAM, 부팅 ID(앞 8자리), 시계 오차, 보고 주기.
 - 표는 행이 있을 때만 나온다 (용량 표는 비면 `볼륨이 없습니다.`). 사용률 칸은 건강 색 막대와 소수 한 자리 숫자다. 건강 칸은 `양호`(회색)·`주의`(주황)·`위험`(빨강) 뱃지다. `정상` 은 연결 상태에만 쓴다.
@@ -1850,11 +1987,13 @@ GPU 뱃지(`지연`, `낮은 활동`, `수집 불가`, `온도`, `수집 오류`
 | 표 | 열 |
 |---|---|
 | 용량 | 카드의 용량 행 전부. 이름(읽기 전용이면 `읽기 전용`), 장치(풀은 `ZFS 풀`), 형식, 사용률, 사용, 남음, 크기(사용 + 남음), inode, 건강 |
-| 볼륨 | 마운트된 볼륨 전부 (ZFS 데이터셋 포함). 마운트, 장치(ZFS 는 데이터셋 이름), 형식, 사용률, 사용, 남음(일반 계정이 쓸 수 있는 양, `df` 의 Avail), 전체(예약 블록 포함), inode, 건강 |
+| 볼륨 | 마운트된 볼륨 전부 (ZFS 데이터셋 포함). 마운트, 장치(ZFS 는 데이터셋 이름), 형식, 사용률, 사용, 남음(일반 계정이 쓸 수 있는 양, `df` 의 Avail), 전체(예약 블록 포함), inode, 건강, 컨테이너(그 볼륨의 경로를 마운트한 컨테이너. 그런 볼륨이 하나라도 있을 때만) |
 | RAID·풀 | 이름, 종류(`md`·`ZFS`), 수준, 상태, 크기, 장치, 고장(빨강), 동기화(작업과 진행률), 건강 |
 | 디스크 | 이름, 모델, 시리얼, 크기, 종류(`HDD`·`SSD`), 온도, SMART(`통과`·`실패`. 실패는 빨강), 읽기, 쓰기, 사용률, 사용 시간, 섹터·오류(ATA 는 `재할당`·`보류` 섹터, NVMe 는 `미디어 오류`), 건강 |
 | 네트워크 | 이름, 연결(`연결됨`·`끊김`), 속도(`1 Gb/s`), 수신, 송신 |
 | 디렉터리 | 에이전트 설정 `dir_usage_paths` 의 디렉터리를 du 로 잰 결과. 경로, 사용량, 잰 시각, 오류 (4장 '스토리지 에이전트 설정') |
+| 컨테이너 | Docker 컨테이너 전부. 감시(관리자는 체크 상자, 이용자는 `감시`), 이름(아래에 compose `프로젝트/서비스`), 이미지, 상태(`실행 중`·`중지`·`재시작 중`·`일시 정지`·`만들기만 함`·`죽음`, 건강 검사 `정상`·`이상`·`확인 중`, 멈춘 것은 `(코드 N)`)와 그 아래 컨테이너 뱃지, 가동 시간(멈춘 것은 `N시간 전 종료`), 재시작(최근 10분에 늘었으면 `(10분 +N)`. 마우스를 올리면 재시작 정책), CPU(코어 하나 = 100%), 메모리(사용 / 한도), 디스크 읽기·쓰기, 포트(`8080→80`, 범위 `21000-21010`, 로컬 `127.0.0.1:5432`), 마운트(`호스트 경로 → 컨테이너 경로`, 두 개까지. 마우스를 올리면 전부), 만든 계정. 위험·주의가 먼저, 그다음 실행 중, 그다음 이름 순이다. 멈췄고 뱃지가 없는 줄은 흐리다. 목록에 없는 감시 대상은 맨 아래에 `목록에 없음`(Docker 를 읽지 못했으면 `확인하지 못함`)으로 남는다. 제목 아래에 Docker 버전과 이미지·쓰기 층·볼륨·빌드 캐시 용량, 잰 시각을 적는다 |
+| 포트 | 아래 '포트' 의 표와 같다 (로컬 포트도 보인다) |
 | 수집 오류 | 범위, 항목, 코드(`오류`·`권한 없음`·`미지원`), 내용. `미지원`(SMART 가 없는 장치 등) 줄은 흐리다 |
 
 이력은 `이력` 제목 옆의 `24시간`·`7일` 버튼(`?range=`)과 점 간격·끝 시각 표시가 노드 상세와 같다. 차트는 용량 행마다 하나(용량 표 순서이고, 지금은 없지만 기간 안에 샘플이 있는 행은 뒤에 붙는다), 그 뒤에 `디스크 I/O` 와 `네트워크` 다.
@@ -1867,6 +2006,32 @@ GPU 뱃지(`지연`, `낮은 활동`, `수집 불가`, `온도`, `수집 오류`
 
 - 용량은 구간의 마지막 값이고 속도는 구간 평균이다. 기간 안에 값이 하나도 없는 속도 차트는 그리지 않고, 그릴 차트가 없으면 `이력이 없습니다.` 를 보인다. 마우스·터치·키보드 조작은 노드 상세의 이력 차트와 같다.
 - 노드는 5초, 이력은 60초마다 새로 읽는다.
+- 감시 칸을 누르면 바로 `PUT /api/v1/admin/nodes/{key}/watched-containers` 로 저장하고 모든 화면을 다시 읽는다. 실패하면 표 위에 사유를 적는다.
+
+### 포트
+
+![전체 포트. 모든 서버의 포트를 한 표에 놓고 서버·포트·소유자로 정렬한다](docs/img/ports.png)
+
+볼 수 있는 모든 서버(GPU·스토리지)의 포트 현황(`GET /api/v1/ports`)을 한 표에 놓는다. 줄의 규칙은 3장 '포트 현황' 에 있다.
+
+| 칸 | 내용 |
+|---|---|
+| 서버 | 화면 이름 (누르면 노드 상세·스토리지 상세). 연결 상태가 정상이 아니면 점을 붙인다 |
+| 호스트 포트 | 번호나 범위 (`8001-8003`) |
+| 프로토콜 | `tcp`·`udp`·`sctp` |
+| 범위 | `외부`(파랑)·`로컬` 뱃지와, 모든 주소가 아니면 묶인 주소 (`127.0.0.1`, `10.0.3.54`) |
+| 컨테이너·서비스 | 컨테이너 이름과 compose `프로젝트/서비스`, 호스트 네트워크면 `호스트 네트워크`. 호스트 줄은 듣는 프로세스 이름(모르면 `호스트`)과 계정 |
+| 이미지 | 컨테이너 줄만 |
+| 컨테이너 안 포트 | 번호나 범위 |
+| 소유자 | 표시 이름. 마우스를 올리면 근거(소유자 라벨·만든 계정·컨테이너명 규칙·공용 서비스 담당자·실행 계정·판정 못 함) |
+| 상태 | 컨테이너 상태, 호스트 줄은 `열림`. 멈춘 컨테이너가 잡아 둔 포트는 흐리게 `중지 · 닫힘` |
+
+- 같은 포트의 IPv4·IPv6(`0.0.0.0` 과 `::`, `127.0.0.1` 과 `::1`)는 한 줄로, 같은 컨테이너·프로세스·프로토콜·주소에서 호스트 포트와 컨테이너 포트가 함께 1씩 느는 줄은 범위 한 줄로 묶는다 (`web/src/ports.ts`).
+- 기본은 `외부` 줄만 보이고 제목 옆 `로컬 포함`(`?local=1`)을 켜면 로컬 줄도 보인다. 요약은 `서버 N대 · 밖에 연 포트 M개`(카드의 `포트 N` 의 합)다.
+- 헤더 검색(`?q=`): 숫자면 그 번호가 호스트 포트·범위·컨테이너 안 포트에 드는 줄이고, 이때는 로컬 줄도 보인다 (127.0.0.1 에 묶여 있어도 그 서버에서는 같은 번호를 못 쓴다). 숫자가 아니면 서버 이름·호스트명·식별자, 컨테이너 이름, 이미지, 소유자, 프로세스 이름, 계정, compose 이름, 주소에서 대소문자 무시 부분 일치로 찾는다.
+- 열 머리 `서버`·`호스트 포트`·`소유자` 를 눌러 정렬한다 (`?sort=`, 다시 누르면 내림차순, `기본 순서` 로 되돌린다). 기본은 서버 순서(GPU 다음 스토리지), 그 안에서 포트 순이다.
+- 제목 아래에 알릴 것이 있으면 적는다: 포트를 읽지 않는 서버(옛 에이전트), 5분보다 오래전에 읽은 서버(`오래된 목록`), 포트를 읽다 난 오류.
+- 10초마다 새로 읽는다. 에이전트는 30초마다 읽는다.
 
 ### 터미널 창
 
@@ -2801,7 +2966,7 @@ npm run typecheck   # tsc -b
 | 종류 | 파일 | 만드는 법 |
 |---|---|---|
 | 구성도 (SVG) | `architecture`, `data-flow`, `agent-cadence`, `docker-proxy`, `node-session-states`, `owner-decision`, `history-pipeline`, `config-precedence`, `db-schema`, `web-routes`, `deployment`, `repo-layout`, `terminal-flow`, `account-flow` | 손으로 쓴 SVG. 상자·글자 좌표를 직접 적고 글꼴은 시스템 글꼴을 쓴다 (`<style>` 은 파일 안에 있다). 고친 뒤 아래 명령으로 PNG 를 만들어 겹침을 확인한다 |
-| 화면 그림 (PNG) | `dashboard`, `gpus`, `node-detail`, `storage`, `storage-detail`, `terminal`, `login`, `admin`, `admin-accounts`, 그리고 README 용 `dashboard-guide`, `admin-guide` | 아래 '스크린샷' |
+| 화면 그림 (PNG) | `dashboard`, `gpus`, `node-detail`, `storage`, `storage-detail`, `ports`, `terminal`, `login`, `admin`, `admin-accounts`, `admin-groups`, 그리고 README 용 `dashboard-guide`, `admin-guide` | 아래 '스크린샷' |
 
 ```bash
 # SVG 확인용 렌더링 (창 폭은 svg 루트의 width, 높이는 height + 77. Chrome 120 의 새 headless 모드는 창 높이보다 77 px 작게 찍는다)
@@ -2822,17 +2987,19 @@ GitHub 와 VS Code 미리보기가 SVG 를 그대로 그린다. 글자 너비는
 | 계정 | `runboard-server accounts create` 로 만든 관리자 taehoon(임태훈)·이용자 minsu·jihye·dongha, 웹 가입으로 신청한 대기자 seoyeon. 계정 탭의 가입·마지막 로그인 시각은 DB 에서 그럴듯한 날짜로 옮겼다 |
 | 그룹 (2026-11-18) | 관리 API 로 만든 비전팀(minsu·jihye·seoyeon, 메모 `A100 학습`: Server_1 사용, Server_2 보기)과 음성팀(dongha: Server_2·Server_3 사용), '전체' 그룹(Storage_1 사용, Storage_2·Storage_3 보기). 사용자 taehoon·minsu·jihye 에 같은 아이디의 계정을 이었다. 미배정 노드는 없어 헤더는 `관리 1` 이다 |
 | 이력 | `fake01` 의 이틀 치 GPU 5분 집계 행을 시나리오에 맞춘 파형으로, 스토리지 노드마다 7일 치 5분 버킷(조금씩 느는 사용량, 낮에 많은 속도)을 DB 에 직접 넣었다. 에이전트가 보고를 시작한 버킷 앞까지만 넣는다 |
+| 감시 대상 (2026-11-27) | 관리 API 로 `nas01` 에 minio·nextcloud-app, `nas02` 에 minio·nextcloud-app·nextcloud-db 를 켰다. `nas02` 의 nextcloud-app 이 재시작을 되풀이해 `컨테이너 중지` 가 붙는다 |
 | 터미널 | 127.0.0.1 에만 뜬 시험용 SSH 서버(asyncssh, 비밀번호 로그인, 빈 환경과 가짜 홈으로 PTY 안에서 도는 bash). 관리 API 로 `fake01` 의 SSH 주소를 그 서버로 바꾸고 호스트 키를 등록한 뒤 이용자 minsu 로 연결해 명령 셋을 쳤다. 셸에 보이는 파일과 프롬프트는 가짜 홈의 것이다 |
 
-그래서 가짜 에이전트를 그대로 돌려 다시 찍으면 경과가 1년 넘게 나오고(2장 '가짜 수집기'), 이력 차트는 서버를 띄운 뒤 쌓인 만큼만 그려진다. 2026-11-18 에는 서버별 권한이 들어간 관리 화면 그림(`admin.png`, `admin-accounts.png`, `admin-groups.png`, `admin-guide.png`)만 같은 방식의 새 개발 서버로 다시 찍었다.
+그래서 가짜 에이전트를 그대로 돌려 다시 찍으면 경과가 1년 넘게 나오고(2장 '가짜 수집기'), 이력 차트는 서버를 띄운 뒤 쌓인 만큼만 그려진다. 2026-11-18 에는 서버별 권한이 들어간 관리 화면 그림(`admin.png`, `admin-accounts.png`, `admin-groups.png`, `admin-guide.png`)만 같은 방식의 새 개발 서버로 다시 찍었다. 2026-11-27 에는 컨테이너·포트 현황이 들어간 그림(`dashboard.png`, `node-detail.png`, `storage.png`, `storage-detail.png`, `ports.png`)을 다시 찍었다. 이때는 Node 대신 Python 의 `websocket-client` 로 Chrome DevTools 프로토콜을 써서 같은 일(토큰을 `localStorage` 에 넣고, 화면 높이만큼 창을 늘려 찍기)을 했다. 데이터는 위 표와 같게 새 개발 서버에 넣었다 (계정 날짜는 옮기지 않았다). `dashboard-guide.png` 는 헤더에 `포트` 버튼이 늘어 1번(메뉴)·2번(검색) 상자를 옮겨 다시 그렸다. 관리 화면 그림(`admin*.png`)은 다시 찍지 않아 헤더에 `포트` 버튼이 없다.
 
 | 그림 | 주소 | 창 크기 |
 |---|---|---|
 | `dashboard.png` | `/` | 1320×851 |
 | `gpus.png` | `/gpus` | 1320×832 |
-| `node-detail.png` | `/nodes/fake01?range=24h` | 1320×1333 |
-| `storage.png` | `/storage` | 1320×658 |
-| `storage-detail.png` | `/storage/nas02?range=7d` | 1320×1912 |
+| `node-detail.png` | `/nodes/fake01?range=24h` | 1320×1840 |
+| `storage.png` | `/storage` | 1320×674 |
+| `storage-detail.png` | `/storage/nas02?range=7d` | 1320×3021 |
+| `ports.png` | `/ports` | 1320×900 에서 마지막 온전한 줄까지 잘라 1320×887 |
 | `admin.png` | `/admin?tab=users` | 1320×851 |
 | `admin-accounts.png` | `/admin?tab=accounts` | 1320×442 |
 | `admin-groups.png` | `/admin?tab=groups` (비전팀의 `수정` 을 누른 뒤) | 1320×723 |
@@ -2915,3 +3082,14 @@ google-chrome --headless=new --hide-scrollbars --force-device-scale-factor=1 --w
 - 원격·네트워크 파일시스템(NFS·CIFS·`fuse.*`)은 보고하지 않는다.
 - 목록 한도(볼륨 512, 디스크 256, 배열 64, NIC 64, 디렉터리 256(du 는 200), 오류 256, 배열의 장치 128)를 넘는 항목은 잘라 내고 `limit` 항목으로 알린다.
 - 스토리지 에이전트는 root 로 돈다. systemd 보호 설정으로 줄이지만 디스크 장치와 파일 전체를 읽는다.
+
+컨테이너와 포트:
+
+- Docker 만 본다. podman·containerd·Kubernetes 의 컨테이너는 나오지 않는다. 컨테이너 자원(CPU·메모리·디스크)은 cgroup v2 에서만 읽는다.
+- 컨테이너 라벨은 `runboard.` 로 시작하는 것만 보고에 실린다. 소유자 라벨 이름을 그 밖의 것으로 바꾸면 포트 표에서는 라벨로 소유자를 정하지 못한다.
+- 감시 대상은 이름으로 가리킨다. 컨테이너 이름을 바꾸면 감시가 끊기고 옛 이름이 `목록에 없음` 으로 남는다. 재시작 반복을 세는 기록은 메모리에만 있어 서버를 다시 시작하면 처음부터 센다.
+- 멈춘 컨테이너는 감시 대상이 아니면 뱃지가 없다. 알림(메일·메신저)은 없다 (계획 P2-2).
+- 포트의 `외부` 는 그 서버가 있는 망에서 닿는다는 뜻이다. 공유기의 포트포워딩과 방화벽(호스트의 `ufw`·`iptables` 포함)을 읽지 않으므로 인터넷에 열렸는지는 모른다.
+- GPU 노드의 듣는 포트는 계정까지만 안다 (에이전트가 비root). 호스트 네트워크 컨테이너의 포트는 GPU 노드에서 컨테이너 이름 대신 계정으로 나온다.
+- 포트는 지금 상태만 보인다. 포트가 새로 열리거나 닫힌 기록이 없다. GPU 노드의 포트 스냅숏은 서버 메모리에만 있어 서버를 다시 켜면 다음 스냅숏(30초 안)까지 비어 있다.
+- 스토리지 에이전트 유닛의 보호 설정(`ProtectSystem=strict` 등) 아래에서 Docker 소켓·cgroup·`/proc/<pid>/fd` 가 읽히는 것은 개발 PC 에서만 확인했다. 실제 스토리지 서버에서 확인하지 않았다.
